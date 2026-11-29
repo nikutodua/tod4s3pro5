@@ -1482,12 +1482,13 @@ async def _chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     history = _HISTORY[(chat_id, user.id)]
     history.append({"role": "user", "content": prompt})
     history[:] = history[-MAX_STORED_MESSAGES:]
+    request_history = _bounded_history(history)
     typing_task = asyncio.create_task(_keep_typing(context.bot, chat_id))
     progress_message = None
     try:
         progress_message = await message.reply_text("🧠 La IA está trabajando en tu respuesta…")
         payload, status = await asyncio.to_thread(
-            dispatch_telegram_ai_chat, user.id, _bounded_history(history), bypass_quota=is_admin,
+            dispatch_telegram_ai_chat, user.id, request_history, bypass_quota=is_admin,
             question_limit=_question_limit(user.id),
             persona=str(_USERS.get(user.id, {}).get("persona", "normal")),
             temperature_profile=str(_USERS.get(user.id, {}).get("temperature", "balanced")),
@@ -1497,9 +1498,13 @@ async def _chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             error_code = str(payload.get("error", "ai_unavailable"))
             if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", error_code):
                 error_code = "ai_unavailable"
-            if error_code in {
+            retry_without_history = error_code in {
                 "ai_invalid_response", "ai_context_limit", "ai_provider_request", "conversation_too_long",
-            }:
+            }
+            retry_without_history = retry_without_history or (
+                len(request_history) > 1 and error_code in {"ai_unavailable", "ai_fallback_unavailable"}
+            )
+            if retry_without_history:
                 payload, status = await asyncio.to_thread(
                     dispatch_telegram_ai_chat, user.id, [{"role": "user", "content": prompt}],
                     bypass_quota=is_admin, question_limit=_question_limit(user.id),

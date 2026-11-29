@@ -747,16 +747,18 @@ def test_chat_retries_context_error_without_history_and_preserves_saved_history(
     asyncio.run(run())
 
 
-def test_chat_does_not_retry_auth_credit_rate_or_network_errors(monkeypatch, tmp_path):
+def test_chat_does_not_retry_auth_credit_or_rate_errors_even_with_history(monkeypatch, tmp_path):
     async def run():
         monkeypatch.setattr(secondary, "STATE_FILE", tmp_path / "bot_state.json")
         monkeypatch.setattr(secondary, "_rate_allowed", lambda _user_id: True)
         monkeypatch.setattr(secondary, "_record_error", lambda _error: None)
-        for index, error_code in enumerate((
-            "ai_unavailable", "ai_provider_auth", "ai_credits_exhausted", "ai_busy",
-        )):
+        for index, error_code in enumerate(("ai_provider_auth", "ai_credits_exhausted", "ai_busy")):
             user_id = 9_876_550 + index
             secondary._JOIN_CONFIRMED.add(user_id)
+            secondary._HISTORY[(user_id, user_id)] = [
+                {"role": "user", "content": "Contexto guardado"},
+                {"role": "assistant", "content": "Respuesta guardada"},
+            ]
             calls = []
 
             def fake_dispatch(*_args, **_kwargs):
@@ -803,6 +805,41 @@ def test_chat_retries_generic_provider_400_once_without_prior_messages(monkeypat
             assert len(calls[0]) > 1
             assert calls[1] == [{"role": "user", "content": "Consulta"}]
             assert secondary._HISTORY[history_key][0]["content"] == "Contexto guardado"
+        finally:
+            secondary._JOIN_CONFIRMED.discard(user_id)
+            secondary._HISTORY.pop(history_key, None)
+            secondary._QUESTIONS.pop(user_id, None)
+
+    asyncio.run(run())
+
+
+def test_chat_retries_fallback_unavailable_when_history_exists(monkeypatch, tmp_path):
+    async def run():
+        user_id = 9_876_561
+        history_key = (user_id, user_id)
+        monkeypatch.setattr(secondary, "STATE_FILE", tmp_path / "bot_state.json")
+        secondary._JOIN_CONFIRMED.add(user_id)
+        secondary._HISTORY[history_key] = [
+            {"role": "user", "content": "Pregunta vieja"},
+            {"role": "assistant", "content": "Respuesta vieja"},
+        ]
+        monkeypatch.setattr(secondary, "_rate_allowed", lambda _user_id: True)
+        calls = []
+
+        def fake_dispatch(_user_id, messages, **_kwargs):
+            calls.append(messages)
+            if len(calls) == 1:
+                return {"ok": False, "error": "ai_fallback_unavailable"}, 503
+            return {"ok": True, "reply": "Respondió sin el contexto previo", "tokens_used": 5}, 200
+
+        monkeypatch.setattr(secondary, "dispatch_telegram_ai_chat", fake_dispatch)
+        update = FakeUpdate(user_id, text="Pregunta de ahora")
+        try:
+            await secondary._chat(update, SimpleNamespace(bot=FakeBot()))
+            assert len(calls) == 2
+            assert calls[1] == [{"role": "user", "content": "Pregunta de ahora"}]
+            assert secondary._HISTORY[history_key][0]["content"] == "Pregunta vieja"
+            assert update.effective_message.sent[0].edits[-1][0].startswith("Respondió sin el contexto previo")
         finally:
             secondary._JOIN_CONFIRMED.discard(user_id)
             secondary._HISTORY.pop(history_key, None)
