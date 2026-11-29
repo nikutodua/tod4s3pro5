@@ -118,3 +118,29 @@ def test_encoded_object_key_round_trips_through_url_and_delete(monkeypatch):
 
     assert seen[0] == ("delete", f"{S3_BASE}/{storage.quote(key, safe='/')}")
     assert "%25%20final%20%281%29.mp4" in seen[0][1]
+
+
+def test_delete_supports_legacy_todus_video_url(monkeypatch):
+    url = "https://s3.todus.cu/todus/video/2026-11-25/796/796aa5ac58506af5809a073f066b0d1264bed7560c1275be28a94907f786a96c"
+    seen = []
+
+    class Response:
+        status_code = 204
+
+    monkeypatch.setattr(storage.requests, "delete", lambda target, **_kwargs: seen.append(("delete", target)) or Response())
+    monkeypatch.setattr(storage.requests, "head", lambda target, **_kwargs: seen.append(("head", target)) or SimpleNamespace(status_code=404))
+
+    storage.delete_from_todus_s3(url)
+
+    assert seen[0] == ("delete", url)
+    assert seen[1][0] == "head"
+    assert seen[1][1].startswith(url + "?")
+
+
+def test_delete_rejects_non_todus_legacy_video_host(monkeypatch):
+    called = []
+    monkeypatch.setattr(storage.requests, "delete", lambda *_args, **_kwargs: called.append(True))
+
+    with pytest.raises(ValueError):
+        storage.delete_from_todus_s3("https://example.com/todus/video/object.bin")
+    assert called == []

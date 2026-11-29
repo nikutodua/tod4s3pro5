@@ -13,6 +13,7 @@ from urllib.parse import parse_qsl, quote, unquote_to_bytes, urlencode, urlsplit
 
 
 TODUS_S3_BASE_URL = "https://s3.todus.cu/stream"
+LEGACY_TODUS_VIDEO_PREFIX = "/todus/video/"
 CHUNK_SIZE = 1 << 20
 MAX_RETRIES = 3
 RETRY_BACKOFF_SECONDS = 2
@@ -90,8 +91,23 @@ def user_object_key_from_url(
 
 def delete_from_todus_s3(url: str, *, timeout_seconds: int = 60, base_url: str = TODUS_S3_BASE_URL) -> None:
     """Elimina y verifica un objeto previamente subido por este bot."""
-    object_key = object_key_from_url(url, base_url=base_url)
-    object_url = f"{base_url.rstrip('/')}/{quote(object_key, safe='/')}"
+    parsed = urlsplit(url) if isinstance(url, str) else None
+    legacy_video_url = (
+        base_url.rstrip("/") == TODUS_S3_BASE_URL
+        and parsed is not None
+        and parsed.scheme.lower() == "https"
+        and parsed.hostname == "s3.todus.cu"
+        and parsed.path.startswith(LEGACY_TODUS_VIDEO_PREFIX)
+    )
+    if legacy_video_url:
+        # Older uploads used /todus/video/... rather than the newer /stream/... route.
+        # Keep this compatibility narrowly scoped to that exact host and namespace.
+        legacy_base_url = "https://s3.todus.cu"
+        object_key = object_key_from_url(url, base_url=legacy_base_url)
+        object_url = f"{legacy_base_url}/{quote(object_key, safe='/')}"
+    else:
+        object_key = object_key_from_url(url, base_url=base_url)
+        object_url = f"{base_url.rstrip('/')}/{quote(object_key, safe='/')}"
     timeout = max(10, int(timeout_seconds))
     headers = {
         "User-Agent": "JK-Telegram-Bot/1.0",

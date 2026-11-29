@@ -1649,9 +1649,12 @@ def expire_cloud_files() -> int:
                 for url in urls:
                     try:
                         delete_from_todus_s3(url)
-                    except Exception:
+                    except Exception as exc:
                         success = False
-                        log.warning("No se pudo expirar objeto %s", url)
+                        log.warning(
+                            "No se pudo expirar objeto %s (%s: %s)",
+                            url, type(exc).__name__, exc,
+                        )
                 if success:
                     entry["urls"] = []
                     entry["cloud_expired_at"] = now.isoformat()
