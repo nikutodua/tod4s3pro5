@@ -1487,13 +1487,36 @@ async def _chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     progress_message = None
     try:
         progress_message = await message.reply_text("🧠 La IA está trabajando en tu respuesta…")
-        payload, status = await asyncio.to_thread(
-            dispatch_telegram_ai_chat, user.id, request_history, bypass_quota=is_admin,
-            question_limit=_question_limit(user.id),
-            persona=str(_USERS.get(user.id, {}).get("persona", "normal")),
-            temperature_profile=str(_USERS.get(user.id, {}).get("temperature", "balanced")),
-            response_style=str(_USERS.get(user.id, {}).get("response_style", "brief")),
-        )
+
+        async def dispatch_with_preview(messages):
+            loop = asyncio.get_running_loop()
+            chunks = asyncio.Queue()
+            preview_task = asyncio.create_task(_stream_answer_preview(progress_message, chunks))
+            accepting_chunks = True
+
+            def enqueue_delta(fragment):
+                if not accepting_chunks or not isinstance(fragment, str) or not fragment:
+                    return
+                try:
+                    loop.call_soon_threadsafe(chunks.put_nowait, fragment)
+                except RuntimeError:
+                    pass
+
+            try:
+                return await asyncio.to_thread(
+                    dispatch_telegram_ai_chat, user.id, messages, bypass_quota=is_admin,
+                    question_limit=_question_limit(user.id),
+                    persona=str(_USERS.get(user.id, {}).get("persona", "normal")),
+                    temperature_profile=str(_USERS.get(user.id, {}).get("temperature", "balanced")),
+                    response_style=str(_USERS.get(user.id, {}).get("response_style", "brief")),
+                    on_delta=enqueue_delta,
+                )
+            finally:
+                accepting_chunks = False
+                await chunks.put(None)
+                await preview_task
+
+        payload, status = await dispatch_with_preview(request_history)
         if status != 200 or not payload.get("ok"):
             error_code = str(payload.get("error", "ai_unavailable"))
             if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", error_code):
@@ -1505,13 +1528,11 @@ async def _chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
                 len(request_history) > 1 and error_code in {"ai_unavailable", "ai_fallback_unavailable"}
             )
             if retry_without_history:
-                payload, status = await asyncio.to_thread(
-                    dispatch_telegram_ai_chat, user.id, [{"role": "user", "content": prompt}],
-                    bypass_quota=is_admin, question_limit=_question_limit(user.id),
-                    persona=str(_USERS.get(user.id, {}).get("persona", "normal")),
-                    temperature_profile=str(_USERS.get(user.id, {}).get("temperature", "balanced")),
-                    response_style=str(_USERS.get(user.id, {}).get("response_style", "brief")),
-                )
+                try:
+                    await progress_message.edit_text("🧠 La IA está retomando la respuesta sin el historial…")
+                except Exception as exc:
+                    log.debug("No se pudo mostrar el estado del reintento (%s)", type(exc).__name__)
+                payload, status = await dispatch_with_preview([{"role": "user", "content": prompt}])
             if status != 200 or not payload.get("ok"):
                 raise RuntimeError(f"{error_code}:{status}")
         answer = str(payload["reply"]).strip()

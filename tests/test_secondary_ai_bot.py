@@ -178,6 +178,8 @@ def test_group_ai_response_shows_typing_and_visible_working_message(monkeypatch)
         secondary._JOIN_CONFIRMED.add(user_id)
         monkeypatch.setattr(secondary, "_rate_allowed", lambda _user_id: True)
         def fake_dispatch(_user_id, _history, **kwargs):
+            kwargs["on_delta"]("Respuesta ")
+            kwargs["on_delta"]("parcial")
             return {"ok": True, "reply": "Respuesta de prueba"}, 200
 
         monkeypatch.setattr(secondary, "dispatch_telegram_ai_chat", fake_dispatch)
@@ -189,7 +191,7 @@ def test_group_ai_response_shows_typing_and_visible_working_message(monkeypatch)
         assert bot.actions == [(chat_id, secondary.ChatAction.TYPING)]
         progress = update.effective_message.sent[0]
         assert "está trabajando" in progress.text
-        assert not any(text.startswith("✍️\n") for text, _ in progress.edits)
+        assert any(text == "✍️\nRespuesta parcial" for text, _ in progress.edits)
         assert progress.edits[-1][0].startswith("Respuesta de prueba")
         assert "Te quedan" in progress.edits[-1][0]
         assert any(
@@ -544,8 +546,14 @@ def test_telegram_ai_backend_uses_code_instructions_and_five_token_message_cost(
         def __exit__(self, *_args):
             return False
 
-        def read(self, _limit):
-            return json.dumps({"choices": [{"message": {"content": "```python\nprint('ok')\n```"}}]}).encode()
+        def __iter__(self):
+            events = [
+                {"choices": [{"delta": {"content": "```python\nprint('ok')\n```"}}]},
+                {"choices": [], "usage": {"total_tokens": 5}},
+            ]
+            for event in events:
+                yield ("data: " + json.dumps(event) + "\n\n").encode()
+            yield b"data: [DONE]\n\n"
 
     def fake_urlopen(request, timeout):
         captured["body"] = json.loads(request.data.decode())
@@ -559,6 +567,7 @@ def test_telegram_ai_backend_uses_code_instructions_and_five_token_message_cost(
     extra, status = web_store.dispatch_telegram_ai_chat(959, messages, question_limit=305)
     assert status == 200 and extra["ok"] and extra["tokens_used"] == 5
     assert captured["body"]["max_tokens"] == 512
+    assert captured["body"]["stream"] is True
     assert "solución ejecutable" in captured["body"]["messages"][0]["content"]
     for _ in range(12):
         payload, status = web_store.dispatch_telegram_ai_chat(959, messages, bypass_quota=True)
@@ -582,20 +591,27 @@ def test_telegram_ai_validates_complete_response_before_returning_it(monkeypatch
         def __exit__(self, *_args):
             return False
 
-        def read(self, _limit):
-            return json.dumps({"choices": [{"message": {"content": "Hola mundo"}}]}).encode()
+        def __iter__(self):
+            for fragment in ("Hola ", "mundo"):
+                event = {"choices": [{"delta": {"content": fragment}}]}
+                yield ("data: " + json.dumps(event) + "\n\n").encode()
+            yield b'data: {"choices": [], "usage": {"total_tokens": 2}}\n\n'
+            yield b"data: [DONE]\n\n"
 
     def fake_urlopen(request, timeout):
         captured["body"] = json.loads(request.data.decode())
         return Response()
 
     monkeypatch.setattr(web_store.urllib.request, "urlopen", fake_urlopen)
+    fragments = []
     payload, status = web_store.dispatch_telegram_ai_chat(
         959, [{"role": "user", "content": "Saluda"}], bypass_quota=True,
+        on_delta=fragments.append,
     )
     assert status == 200
     assert payload == {"ok": True, "reply": "Hola mundo", "tokens_used": 5}
-    assert captured["body"]["stream"] is False
+    assert captured["body"]["stream"] is True
+    assert fragments == ["Hola ", "mundo"]
     assert captured["body"]["max_tokens"] == 192
 
 
@@ -720,10 +736,12 @@ def test_chat_retries_context_error_without_history_and_preserves_saved_history(
         monkeypatch.setattr(secondary, "_rate_allowed", lambda _user_id: True)
         calls = []
 
-        def fake_dispatch(_user_id, messages, **_kwargs):
+        def fake_dispatch(_user_id, messages, **kwargs):
             calls.append(messages)
             if len(calls) == 1:
+                kwargs["on_delta"]("Fragmento del intento fallido")
                 return {"ok": False, "error": "ai_context_limit"}, 400
+            kwargs["on_delta"]("Fragmento del reintento")
             return {"ok": True, "reply": "Respuesta recuperada", "tokens_used": 5}, 200
 
         monkeypatch.setattr(secondary, "dispatch_telegram_ai_chat", fake_dispatch)
@@ -738,6 +756,11 @@ def test_chat_retries_context_error_without_history_and_preserves_saved_history(
                 {"role": "user", "content": "Pregunta actual"},
                 {"role": "assistant", "content": "Respuesta recuperada"},
             ]
+            progress_edits = [text for text, _ in update.effective_message.sent[0].edits]
+            assert "🧠 La IA está retomando la respuesta sin el historial…" in progress_edits
+            assert "✍️\nFragmento del intento fallido" in progress_edits
+            assert "✍️\nFragmento del reintento" in progress_edits
+            assert not any("Fragmento del intento fallidoFragmento del reintento" in text for text in progress_edits)
             assert update.effective_message.sent[0].edits[-1][0].startswith("Respuesta recuperada")
         finally:
             secondary._JOIN_CONFIRMED.discard(user_id)
@@ -1315,8 +1338,10 @@ def test_personality_instructions_are_applied_by_ai_backend(monkeypatch):
         def __exit__(self, *_args):
             return False
 
-        def read(self, _limit):
-            return json.dumps({"choices": [{"message": {"content": "Explicación"}}]}).encode()
+        def __iter__(self):
+            event = {"choices": [{"delta": {"content": "Explicación"}}]}
+            yield ("data: " + json.dumps(event) + "\n\n").encode()
+            yield b"data: [DONE]\n\n"
 
     def fake_urlopen(request, timeout):
         captured["body"] = json.loads(request.data.decode())

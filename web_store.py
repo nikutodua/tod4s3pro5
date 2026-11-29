@@ -131,6 +131,7 @@ def _notrack_web_chat(
         )
         chunks: list[str] = []
         final = ""
+        streaming_allowed = True
         with urllib.request.urlopen(request, timeout=timeout_seconds) as response:
             if "event-stream" not in response.headers.get("Content-Type", ""):
                 raise RuntimeError("notrack_web_invalid_stream")
@@ -146,8 +147,14 @@ def _notrack_web_chat(
                 if event_type == "delta":
                     chunk = str(event.get("chunk") or "")
                     chunks.append(chunk)
-                    if chunk and on_delta is not None:
-                        on_delta(chunk)
+                    if chunk and on_delta is not None and streaming_allowed:
+                        if re.search(
+                            r"(?i)(?:notrack\.ai/(?:api-keys|api.?keys)|sk-notrack-[A-Za-z0-9_-]{8,}|(?:obtener|comprar|conseguir).{0,60}(?:clave api|licencia))",
+                            "".join(chunks),
+                        ):
+                            streaming_allowed = False
+                        else:
+                            on_delta(chunk)
                 elif event_type in {"message", "consensus"} and event.get("content"):
                     final = str(event["content"])
                 elif event_type == "error":
@@ -475,7 +482,7 @@ def dispatch_telegram_ai_chat(
     if not valid_key:
         try:
             fallback_prompt = "\n\n".join(f"{item['role'].upper()}: {item['content']}" for item in request_messages)
-            answer = _notrack_web_chat(fallback_prompt).strip()
+            answer = _notrack_web_chat(fallback_prompt, on_delta=on_delta).strip()
             if re.search(r"(?i)(?:notrack\.ai/(?:api-keys|api.?keys)|sk-notrack-[A-Za-z0-9_-]{8,}|(?:obtener|comprar|conseguir).{0,60}(?:clave api|licencia))", answer):
                 answer = "No puedo compartir claves, licencias ni enlaces para obtener acceso al proveedor de AiTod4S3. Para ayuda con AiTod4S3, contacta a @Niku_Blade."
             commit_reservation(5)
@@ -485,22 +492,64 @@ def dispatch_telegram_ai_chat(
             return {"ok": False, "error": "ai_fallback_unavailable"}, 503
     request_body = json.dumps({
         "model": "notrack-uncensored", "messages": request_messages,
-        "max_tokens": 512 if code_request else 192, "temperature": temperature, "stream": False,
+        "max_tokens": 512 if code_request else 192, "temperature": temperature, "stream": True,
     }, separators=(",", ":")).encode("utf-8")
     request = urllib.request.Request(
         "https://api.notrack.ai/v1/chat/completions", data=request_body,
-        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json", "Accept": "application/json"},
+        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json", "Accept": "text/event-stream"},
         method="POST",
     )
     if not _AI_GATEWAY_SEMAPHORE.acquire(blocking=False):
         refund_reservation()
         return {"ok": False, "error": "ai_busy"}, 429
     try:
+        streamed_parts: list[str] = []
+        streamed_bytes = 0
+        streaming_allowed = True
         with urllib.request.urlopen(request, timeout=35) as response:
-            provider_data = json.loads(response.read(1_000_000).decode("utf-8"))
-            answer = provider_data["choices"][0]["message"]["content"]
-        if not isinstance(answer, str) or not answer.strip():
-            raise ValueError("empty_answer")
+            for raw_line in response:
+                streamed_bytes += len(raw_line)
+                if streamed_bytes > 1_000_000:
+                    raise ValueError("stream_response_too_large")
+                line = raw_line.decode("utf-8", "replace").strip()
+                if not line.startswith("data:"):
+                    continue
+                event_data = line[5:].strip()
+                if event_data == "[DONE]":
+                    break
+                if not event_data:
+                    continue
+                event = json.loads(event_data)
+                if not isinstance(event, dict):
+                    raise ValueError("invalid_stream_event")
+                if event.get("error"):
+                    raise ValueError("provider_stream_error")
+                choices = event.get("choices")
+                if not isinstance(choices, list) or not choices:
+                    continue
+                first_choice = choices[0]
+                delta = first_choice.get("delta", {}) if isinstance(first_choice, dict) else {}
+                fragment = delta.get("content") if isinstance(delta, dict) else None
+                if fragment is None:
+                    continue
+                if not isinstance(fragment, str):
+                    raise ValueError("invalid_stream_fragment")
+                streamed_parts.append(fragment)
+                if on_delta is not None and streaming_allowed:
+                    if re.search(
+                        r"(?i)(?:notrack\.ai/(?:api-keys|api.?keys)|sk-notrack-[A-Za-z0-9_-]{8,}|(?:obtener|comprar|conseguir).{0,60}(?:clave api|licencia))",
+                        "".join(streamed_parts),
+                    ):
+                        streaming_allowed = False
+                        continue
+                    try:
+                        on_delta(fragment)
+                    except Exception:
+                        pass
+        answer = "".join(streamed_parts)
+        if not answer.strip():
+            refund_reservation()
+            return {"ok": False, "error": "ai_invalid_response"}, 502
         tokens_used = 5
         if re.search(r"(?i)(?:notrack\.ai/(?:api-keys|api.?keys)|sk-notrack-[A-Za-z0-9_-]{8,}|(?:obtener|comprar|conseguir).{0,60}(?:clave api|licencia))", answer):
             answer = "No puedo compartir claves, licencias ni enlaces para obtener acceso al proveedor de AiTod4S3. Para ayuda con AiTod4S3, contacta a @Niku_Blade."
