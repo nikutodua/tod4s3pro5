@@ -524,6 +524,24 @@ def dispatch_telegram_ai_chat(
             pass
         if exc.code == 413 or (exc.code == 400 and provider_error_type == "context_limit"):
             return {"ok": False, "error": "ai_context_limit"}, exc.code
+        if exc.code == 400:
+            return {"ok": False, "error": "ai_provider_request"}, 400
+        if exc.code == 401:
+            return {"ok": False, "error": "ai_provider_auth"}, 502
+        if exc.code == 402:
+            return {
+                "ok": False,
+                "error": {
+                    "no_credit": "ai_credits_exhausted",
+                    "key_daily_cap": "ai_provider_daily_cap",
+                }.get(provider_error_type, "ai_payment_required"),
+            }, 502
+        if exc.code == 403:
+            return {"ok": False, "error": "ai_provider_access"}, 502
+        if exc.code == 404:
+            return {"ok": False, "error": "ai_provider_endpoint"}, 502
+        if exc.code == 429:
+            return {"ok": False, "error": "ai_busy"}, 429
         return {"ok": False, "error": "ai_unavailable"}, 503
     except (urllib.error.URLError, TimeoutError, OSError, ValueError, KeyError, IndexError, TypeError, json.JSONDecodeError):
         refund_reservation()

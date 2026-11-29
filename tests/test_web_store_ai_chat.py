@@ -235,3 +235,24 @@ def test_telegram_backend_classifies_context_limit_and_refunds_reservation(monke
     assert payload == {"ok": False, "error": "ai_context_limit"}
     assert user_id not in web_store._AI_TELEGRAM_REQUESTS_BY_USER
     assert user_id not in web_store._AI_TELEGRAM_PENDING_USERS
+
+
+def test_telegram_backend_keeps_generic_400_separate_from_provider_outage(monkeypatch):
+    user_id = 9_876_545
+    monkeypatch.setenv("IASINCENSURA", "sk-notrack-test-key-for-telegram")
+    monkeypatch.setattr(web_store, "_AI_TELEGRAM_REQUESTS_BY_USER", {})
+    monkeypatch.setattr(web_store, "_AI_TELEGRAM_PENDING_USERS", set())
+
+    def invalid_request(request, timeout):
+        body = json.dumps({"error": {"type": "invalid_request", "message": "private upstream text"}}).encode()
+        raise web_store.urllib.error.HTTPError(request.full_url, 400, "Bad Request", {}, io.BytesIO(body))
+
+    monkeypatch.setattr(web_store.urllib.request, "urlopen", invalid_request)
+    payload, status = web_store.dispatch_telegram_ai_chat(
+        user_id, [{"role": "user", "content": "Consulta actual"}],
+    )
+
+    assert status == 400
+    assert payload == {"ok": False, "error": "ai_provider_request"}
+    assert "private upstream text" not in str(payload)
+    assert user_id not in web_store._AI_TELEGRAM_PENDING_USERS

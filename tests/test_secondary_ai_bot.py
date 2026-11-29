@@ -776,6 +776,41 @@ def test_chat_does_not_retry_auth_credit_rate_or_network_errors(monkeypatch, tmp
     asyncio.run(run())
 
 
+def test_chat_retries_generic_provider_400_once_without_prior_messages(monkeypatch, tmp_path):
+    async def run():
+        user_id = 9_876_560
+        history_key = (user_id, user_id)
+        monkeypatch.setattr(secondary, "STATE_FILE", tmp_path / "bot_state.json")
+        secondary._JOIN_CONFIRMED.add(user_id)
+        secondary._HISTORY[history_key] = [
+            {"role": "user", "content": "Contexto guardado"},
+            {"role": "assistant", "content": "Respuesta guardada"},
+        ]
+        monkeypatch.setattr(secondary, "_rate_allowed", lambda _user_id: True)
+        calls = []
+
+        def fake_dispatch(_user_id, messages, **_kwargs):
+            calls.append(messages)
+            if len(calls) == 1:
+                return {"ok": False, "error": "ai_provider_request"}, 400
+            return {"ok": True, "reply": "Recuperada", "tokens_used": 5}, 200
+
+        monkeypatch.setattr(secondary, "dispatch_telegram_ai_chat", fake_dispatch)
+        update = FakeUpdate(user_id, text="Consulta")
+        try:
+            await secondary._chat(update, SimpleNamespace(bot=FakeBot()))
+            assert len(calls) == 2
+            assert len(calls[0]) > 1
+            assert calls[1] == [{"role": "user", "content": "Consulta"}]
+            assert secondary._HISTORY[history_key][0]["content"] == "Contexto guardado"
+        finally:
+            secondary._JOIN_CONFIRMED.discard(user_id)
+            secondary._HISTORY.pop(history_key, None)
+            secondary._QUESTIONS.pop(user_id, None)
+
+    asyncio.run(run())
+
+
 def test_delegated_main_bot_admin_is_loaded_for_quota_exemption(monkeypatch, tmp_path):
     admin_id = 987_654_321
     admins_file = tmp_path / "users.json"

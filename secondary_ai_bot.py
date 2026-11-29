@@ -1497,7 +1497,9 @@ async def _chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             error_code = str(payload.get("error", "ai_unavailable"))
             if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", error_code):
                 error_code = "ai_unavailable"
-            if error_code in {"ai_invalid_response", "ai_context_limit", "conversation_too_long"}:
+            if error_code in {
+                "ai_invalid_response", "ai_context_limit", "ai_provider_request", "conversation_too_long",
+            }:
                 payload, status = await asyncio.to_thread(
                     dispatch_telegram_ai_chat, user.id, [{"role": "user", "content": prompt}],
                     bypass_quota=is_admin, question_limit=_question_limit(user.id),
