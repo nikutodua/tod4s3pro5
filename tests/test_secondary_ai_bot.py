@@ -290,6 +290,21 @@ def test_start_shows_admin_panel_and_user_preferences_to_owner_in_private_chat()
     asyncio.run(run())
 
 
+def test_start_sends_recovery_reply_if_user_registration_raises(monkeypatch):
+    async def run():
+        update = FakeUpdate(987_654_321)
+
+        def fail_registration(*_args, **_kwargs):
+            raise RuntimeError("simulated state write failure")
+
+        monkeypatch.setattr(secondary, "_register_user", fail_registration)
+        await secondary._start(update, SimpleNamespace(bot=FakeBot()))
+        assert len(update.effective_message.calls) == 1
+        assert "AiTod4S3 está activo" in update.effective_message.calls[0][0]
+
+    asyncio.run(run())
+
+
 def test_secondary_bot_refuses_admin_token(monkeypatch):
     monkeypatch.setattr(secondary, "TOKEN", "same-token")
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "same-token")

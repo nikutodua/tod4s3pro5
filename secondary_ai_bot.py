@@ -1179,33 +1179,43 @@ async def _start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     _refresh_admin_user_ids()
     if not update.effective_message or not update.effective_user or not update.effective_chat:
         return
-    _register_user(update.effective_user, update.effective_chat)
-    args = getattr(context, "args", []) or []
-    if args:
-        match = re.fullmatch(r"ref_(\d{1,20})", str(args[0]))
-        if match:
-            referrer_id = int(match.group(1))
-            if referrer_id != update.effective_user.id:
-                with _RATE_LOCK:
-                    info = _USERS.setdefault(update.effective_user.id, {})
-                    if not info.get("referral_rewarded") and not info.get("pending_referrer_id"):
-                        info["pending_referrer_id"] = referrer_id
-                        _save_state_locked()
-    if update.effective_chat.type == "private" and update.effective_user.id in ADMIN_USER_IDS:
-        await update.effective_message.reply_text(
-            "👋 <b>Hola, administrador.</b> Usa los botones para abrir el panel o ajustar tus preferencias.",
-            reply_markup=_admin_entry_keyboard(),
-            parse_mode=ParseMode.HTML,
-        )
-        return
-    if await _require_access(update, context.bot):
-        rewarded = _complete_referral(update.effective_user.id)
-        await update.effective_message.reply_text(
-            "✅ <b>Acceso confirmado.</b> Envíame un mensaje y te responderé con la IA."
-            + (f"\n🎁 Tu invitación fue registrada; el invitador recibió {REFERRAL_TOKENS_PER_REFERRAL} tokens extra." if rewarded else ""),
-            reply_markup=_user_keyboard() if update.effective_chat.type == "private" else None,
-            parse_mode=ParseMode.HTML,
-        )
+    try:
+        _register_user(update.effective_user, update.effective_chat)
+        args = getattr(context, "args", []) or []
+        if args:
+            match = re.fullmatch(r"ref_(\d{1,20})", str(args[0]))
+            if match:
+                referrer_id = int(match.group(1))
+                if referrer_id != update.effective_user.id:
+                    with _RATE_LOCK:
+                        info = _USERS.setdefault(update.effective_user.id, {})
+                        if not info.get("referral_rewarded") and not info.get("pending_referrer_id"):
+                            info["pending_referrer_id"] = referrer_id
+                            _save_state_locked()
+        if update.effective_chat.type == "private" and update.effective_user.id in ADMIN_USER_IDS:
+            await update.effective_message.reply_text(
+                "👋 <b>Hola, administrador.</b> Usa los botones para abrir el panel o ajustar tus preferencias.",
+                reply_markup=_admin_entry_keyboard(),
+                parse_mode=ParseMode.HTML,
+            )
+            return
+        if await _require_access(update, context.bot):
+            rewarded = _complete_referral(update.effective_user.id)
+            await update.effective_message.reply_text(
+                "✅ <b>Acceso confirmado.</b> Envíame un mensaje y te responderé con la IA."
+                + (f"\n🎁 Tu invitación fue registrada; el invitador recibió {REFERRAL_TOKENS_PER_REFERRAL} tokens extra." if rewarded else ""),
+                reply_markup=_user_keyboard() if update.effective_chat.type == "private" else None,
+                parse_mode=ParseMode.HTML,
+            )
+    except Exception as exc:
+        log.exception("Error procesando /start del bot IA (%s)", type(exc).__name__)
+        try:
+            await update.effective_message.reply_text(
+                "🤖 <b>AiTod4S3 está activo.</b> Hubo un problema al preparar el menú; vuelve a enviar /start en unos segundos.",
+                parse_mode=ParseMode.HTML,
+            )
+        except Exception as reply_exc:
+            log.error("No se pudo enviar la respuesta de recuperación de /start (%s)", type(reply_exc).__name__)
 
 
 async def _verify(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
