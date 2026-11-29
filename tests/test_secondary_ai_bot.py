@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import threading
 from types import SimpleNamespace
 
 import secondary_ai_bot as secondary
@@ -386,6 +387,82 @@ def test_question_quota_is_300_tokens_per_rolling_24_hours(monkeypatch, tmp_path
     clock[0] += 2
     assert secondary._rate_allowed(user_id)
     secondary._refund_question(user_id)
+
+
+def test_chat_does_not_claim_tokens_are_exhausted_while_request_is_pending(monkeypatch, tmp_path):
+    async def run():
+        user_id = 9_870_200
+        monkeypatch.setattr(secondary, "STATE_FILE", tmp_path / "bot_state.json")
+        secondary._JOIN_CONFIRMED.add(user_id)
+        secondary._TOKEN_BALANCES[user_id] = {
+            "balance": 300,
+            "updated_at": secondary.time.time(),
+        }
+        secondary._PENDING_TOKEN_USERS.add(user_id)
+        update = FakeUpdate(user_id, text="Mi consulta")
+        try:
+            await secondary._chat(update, SimpleNamespace(bot=FakeBot()))
+            notice = update.effective_message.calls[-1][0]
+            assert "procesando una respuesta" in notice
+            assert "tokens no se han agotado" in notice
+            assert "No te quedan" not in notice
+            assert secondary._quota_status(user_id)[0] == 300
+        finally:
+            secondary._JOIN_CONFIRMED.discard(user_id)
+            secondary._PENDING_TOKEN_USERS.discard(user_id)
+            secondary._TOKEN_BALANCES.pop(user_id, None)
+            secondary._QUESTIONS.pop(user_id, None)
+            secondary._RECENT.pop(user_id, None)
+
+    asyncio.run(run())
+
+
+def test_cancelled_ai_request_releases_local_token_reservation(monkeypatch, tmp_path):
+    async def run():
+        user_id = 9_870_201
+        monkeypatch.setattr(secondary, "STATE_FILE", tmp_path / "bot_state.json")
+        secondary._JOIN_CONFIRMED.add(user_id)
+        secondary._TOKEN_BALANCES[user_id] = {
+            "balance": 300,
+            "updated_at": secondary.time.time(),
+        }
+        started = threading.Event()
+        release = threading.Event()
+
+        def slow_dispatch(*_args, **_kwargs):
+            started.set()
+            release.wait(2)
+            return {"ok": True, "reply": "Respuesta"}, 200
+
+        monkeypatch.setattr(secondary, "dispatch_telegram_ai_chat", slow_dispatch)
+        update = FakeUpdate(user_id, text="Mi consulta")
+        task = asyncio.create_task(secondary._chat(update, SimpleNamespace(bot=FakeBot())))
+        try:
+            for _ in range(100):
+                if started.is_set():
+                    break
+                await asyncio.sleep(0.01)
+            assert started.is_set()
+            assert user_id in secondary._PENDING_TOKEN_USERS
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+            else:
+                raise AssertionError("El handler cancelado debe propagar CancelledError")
+            assert user_id not in secondary._PENDING_TOKEN_USERS
+            assert secondary._HISTORY[(user_id, user_id)] == []
+        finally:
+            release.set()
+            secondary._JOIN_CONFIRMED.discard(user_id)
+            secondary._PENDING_TOKEN_USERS.discard(user_id)
+            secondary._TOKEN_BALANCES.pop(user_id, None)
+            secondary._QUESTIONS.pop(user_id, None)
+            secondary._RECENT.pop(user_id, None)
+            secondary._HISTORY.pop((user_id, user_id), None)
+
+    asyncio.run(run())
 
 
 def test_quota_is_persisted_between_bot_restarts(monkeypatch, tmp_path):

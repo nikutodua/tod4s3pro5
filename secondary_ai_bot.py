@@ -1471,7 +1471,21 @@ async def _chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
     is_admin = user.id in ADMIN_USER_IDS
     if not is_admin and not _rate_allowed(user.id):
-        _, wait_seconds = _quota_status(user.id)
+        with _RATE_LOCK:
+            request_pending = user.id in _PENDING_TOKEN_USERS
+        available, wait_seconds = _quota_status(user.id)
+        if request_pending:
+            await message.reply_text(
+                "⏳ Ya estoy procesando una respuesta tuya. Tus tokens no se han agotado; "
+                "espera a que termine y luego envía la siguiente consulta."
+            )
+            return
+        if available >= 5:
+            await message.reply_text(
+                f"⚠️ No pude reservar tu consulta, pero todavía tienes {available} tokens. "
+                "Inténtalo de nuevo en unos segundos."
+            )
+            return
         hours, minutes = divmod(int(wait_seconds // 60), 60)
         await message.reply_text(
             f"🌙 No te quedan al menos 5 tokens para enviar otro mensaje. "
@@ -1536,6 +1550,12 @@ async def _chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             if status != 200 or not payload.get("ok"):
                 raise RuntimeError(f"{error_code}:{status}")
         answer = str(payload["reply"]).strip()
+    except asyncio.CancelledError:
+        if not is_admin:
+            _refund_question(user.id)
+        if history and history[-1].get("role") == "user" and history[-1].get("content") == prompt:
+            history.pop()
+        raise
     except Exception as exc:
         log.warning("Fallo en IA del segundo bot (%s)", type(exc).__name__)
         _record_error(exc)
