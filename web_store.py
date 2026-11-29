@@ -512,7 +512,20 @@ def dispatch_telegram_ai_chat(
             return {"ok": False, "error": "ai_daily_token_limit"}, 429
         commit_reservation(tokens_used)
         return {"ok": True, "reply": answer.strip(), "tokens_used": tokens_used}, 200
-    except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, OSError, ValueError, KeyError, IndexError, TypeError, json.JSONDecodeError):
+    except urllib.error.HTTPError as exc:
+        refund_reservation()
+        provider_error_type = ""
+        try:
+            error_body = json.loads(exc.read(8_192).decode("utf-8"))
+            provider_error = error_body.get("error", {}) if isinstance(error_body, dict) else {}
+            if isinstance(provider_error, dict):
+                provider_error_type = str(provider_error.get("type", ""))[:64]
+        except (OSError, UnicodeDecodeError, ValueError, TypeError):
+            pass
+        if exc.code == 413 or (exc.code == 400 and provider_error_type == "context_limit"):
+            return {"ok": False, "error": "ai_context_limit"}, exc.code
+        return {"ok": False, "error": "ai_unavailable"}, 503
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError, KeyError, IndexError, TypeError, json.JSONDecodeError):
         refund_reservation()
         return {"ok": False, "error": "ai_unavailable"}, 503
     finally:

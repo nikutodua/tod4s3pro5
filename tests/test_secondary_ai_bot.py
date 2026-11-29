@@ -705,6 +705,77 @@ def test_failed_ai_request_refunds_local_quota_and_removes_unsent_prompt(monkeyp
     asyncio.run(run())
 
 
+def test_chat_retries_context_error_without_history_and_preserves_saved_history(monkeypatch, tmp_path):
+    async def run():
+        user_id = 9_876_544
+        history_key = (user_id, user_id)
+        old_history = [
+            {"role": "user", "content": "Pregunta anterior"},
+            {"role": "assistant", "content": "Respuesta anterior"},
+        ]
+        monkeypatch.setattr(secondary, "STATE_FILE", tmp_path / "bot_state.json")
+        secondary._JOIN_CONFIRMED.add(user_id)
+        secondary._HISTORY[history_key] = list(old_history)
+        secondary._QUESTIONS.pop(user_id, None)
+        monkeypatch.setattr(secondary, "_rate_allowed", lambda _user_id: True)
+        calls = []
+
+        def fake_dispatch(_user_id, messages, **_kwargs):
+            calls.append(messages)
+            if len(calls) == 1:
+                return {"ok": False, "error": "ai_context_limit"}, 400
+            return {"ok": True, "reply": "Respuesta recuperada", "tokens_used": 5}, 200
+
+        monkeypatch.setattr(secondary, "dispatch_telegram_ai_chat", fake_dispatch)
+        update = FakeUpdate(user_id, text="Pregunta actual")
+        try:
+            await secondary._chat(update, SimpleNamespace(bot=FakeBot()))
+
+            assert len(calls) == 2
+            assert calls[0][-1] == {"role": "user", "content": "Pregunta actual"}
+            assert calls[1] == [{"role": "user", "content": "Pregunta actual"}]
+            assert secondary._HISTORY[history_key] == old_history + [
+                {"role": "user", "content": "Pregunta actual"},
+                {"role": "assistant", "content": "Respuesta recuperada"},
+            ]
+            assert update.effective_message.sent[0].edits[-1][0].startswith("Respuesta recuperada")
+        finally:
+            secondary._JOIN_CONFIRMED.discard(user_id)
+            secondary._HISTORY.pop(history_key, None)
+            secondary._QUESTIONS.pop(user_id, None)
+
+    asyncio.run(run())
+
+
+def test_chat_does_not_retry_auth_credit_rate_or_network_errors(monkeypatch, tmp_path):
+    async def run():
+        monkeypatch.setattr(secondary, "STATE_FILE", tmp_path / "bot_state.json")
+        monkeypatch.setattr(secondary, "_rate_allowed", lambda _user_id: True)
+        monkeypatch.setattr(secondary, "_record_error", lambda _error: None)
+        for index, error_code in enumerate((
+            "ai_unavailable", "ai_provider_auth", "ai_credits_exhausted", "ai_busy",
+        )):
+            user_id = 9_876_550 + index
+            secondary._JOIN_CONFIRMED.add(user_id)
+            calls = []
+
+            def fake_dispatch(*_args, **_kwargs):
+                calls.append(True)
+                return {"ok": False, "error": error_code}, 503
+
+            monkeypatch.setattr(secondary, "dispatch_telegram_ai_chat", fake_dispatch)
+            update = FakeUpdate(user_id, text="Pregunta actual")
+            try:
+                await secondary._chat(update, SimpleNamespace(bot=FakeBot()))
+                assert len(calls) == 1
+            finally:
+                secondary._JOIN_CONFIRMED.discard(user_id)
+                secondary._HISTORY.pop((user_id, user_id), None)
+                secondary._QUESTIONS.pop(user_id, None)
+
+    asyncio.run(run())
+
+
 def test_delegated_main_bot_admin_is_loaded_for_quota_exemption(monkeypatch, tmp_path):
     admin_id = 987_654_321
     admins_file = tmp_path / "users.json"

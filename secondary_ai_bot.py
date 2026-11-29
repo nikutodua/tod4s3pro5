@@ -44,10 +44,10 @@ CHANNEL_ONE = "@Dark_Zone_666"
 CHANNEL_TWO = "@darzPrbo"
 CHANNEL_ONE_URL = "https://t.me/Dark_Zone_666"
 CHANNEL_TWO_URL = "https://t.me/darzPrbo"
-MAX_HISTORY = 6
+MAX_HISTORY = 4
 MAX_STORED_MESSAGES = 20
 MAX_STORED_MESSAGE_CHARS = 1_200
-MAX_CONTEXT_CHARS = 8_000
+MAX_CONTEXT_CHARS = 6_000
 QUESTION_LIMIT = 300
 RENEWAL_QUESTION_LIMIT = 300
 QUESTION_WINDOW_SECONDS = 24 * 60 * 60
@@ -1497,7 +1497,7 @@ async def _chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             error_code = str(payload.get("error", "ai_unavailable"))
             if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", error_code):
                 error_code = "ai_unavailable"
-            if error_code == "ai_invalid_response":
+            if error_code in {"ai_invalid_response", "ai_context_limit", "conversation_too_long"}:
                 payload, status = await asyncio.to_thread(
                     dispatch_telegram_ai_chat, user.id, [{"role": "user", "content": prompt}],
                     bypass_quota=is_admin, question_limit=_question_limit(user.id),

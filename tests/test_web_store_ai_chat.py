@@ -214,3 +214,24 @@ def test_ai_chat_distinguishes_no_credit_and_key_daily_cap(monkeypatch):
         payload, status = web_store._dispatch_ai_chat("mobile-token", request)
         assert status == 502
         assert payload == {"ok": False, "error": expected}
+
+
+def test_telegram_backend_classifies_context_limit_and_refunds_reservation(monkeypatch):
+    user_id = 9_876_543
+    monkeypatch.setenv("IASINCENSURA", "sk-notrack-test-key-for-telegram")
+    monkeypatch.setattr(web_store, "_AI_TELEGRAM_REQUESTS_BY_USER", {})
+    monkeypatch.setattr(web_store, "_AI_TELEGRAM_PENDING_USERS", set())
+
+    def context_limit(request, timeout):
+        body = json.dumps({"error": {"type": "context_limit", "message": "context too large"}}).encode()
+        raise web_store.urllib.error.HTTPError(request.full_url, 400, "Bad Request", {}, io.BytesIO(body))
+
+    monkeypatch.setattr(web_store.urllib.request, "urlopen", context_limit)
+    payload, status = web_store.dispatch_telegram_ai_chat(
+        user_id, [{"role": "user", "content": "Consulta actual"}],
+    )
+
+    assert status == 400
+    assert payload == {"ok": False, "error": "ai_context_limit"}
+    assert user_id not in web_store._AI_TELEGRAM_REQUESTS_BY_USER
+    assert user_id not in web_store._AI_TELEGRAM_PENDING_USERS
