@@ -1,6 +1,9 @@
 import asyncio
 import json
+import os
 from pathlib import Path
+import subprocess
+import sys
 from types import SimpleNamespace
 
 import secondary_ai_bot as secondary
@@ -303,6 +306,24 @@ def test_start_sends_recovery_reply_if_user_registration_raises(monkeypatch):
         assert "AiTod4S3 está activo" in update.effective_message.calls[0][0]
 
     asyncio.run(run())
+
+
+def test_cold_import_migrates_legacy_users_and_referrals(tmp_path):
+    state_file = tmp_path / "legacy-state.json"
+    state_file.write_text(json.dumps({
+        "users": {"987654": {"referrals_count": 2}},
+        "questions": {"987654": []},
+    }), encoding="utf-8")
+    env = os.environ.copy()
+    env["SECONDARY_AI_BOT_STATE_FILE"] = str(state_file)
+    result = subprocess.run(
+        [sys.executable, "-c", "import secondary_ai_bot as bot; assert bot._TOKEN_BALANCES[987654]['balance'] == 500"],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+    assert result.returncode == 0, result.stderr
 
 
 def test_secondary_bot_refuses_admin_token(monkeypatch):

@@ -130,6 +130,23 @@ def _save_state_locked() -> None:
         log.warning("No se pudo guardar el estado del bot (%s)", type(exc).__name__)
 
 
+def _referral_bonus(user_id: int) -> int:
+    info = _USERS.get(user_id, {})
+    try:
+        if int(info.get("referral_bonus_version", 1)) >= 2:
+            return max(0, min(MAX_REFERRAL_BONUS, int(info.get("referral_bonus", 0))))
+        invitees = info.get("referrals", [])
+        invitee_count = len(invitees) if isinstance(invitees, list) else 0
+        legacy_count = max(
+            invitee_count,
+            int(info.get("referrals_count", 0) or 0),
+            int(info.get("referral_bonus", 0) or 0),
+        )
+        return min(MAX_REFERRAL_COUNT, max(0, legacy_count)) * REFERRAL_TOKENS_PER_REFERRAL
+    except (TypeError, ValueError):
+        return 0
+
+
 def _load_state() -> None:
     global _AI_ENABLED
     try:
@@ -491,23 +508,6 @@ def _quota_status(user_id: int) -> tuple[int, float]:
             return available, 0
         updated_at = float(_TOKEN_BALANCES[user_id]["updated_at"])
         return available, max(0, updated_at + QUESTION_WINDOW_SECONDS - now)
-
-
-def _referral_bonus(user_id: int) -> int:
-    info = _USERS.get(user_id, {})
-    try:
-        if int(info.get("referral_bonus_version", 1)) >= 2:
-            return max(0, min(MAX_REFERRAL_BONUS, int(info.get("referral_bonus", 0))))
-        invitees = info.get("referrals", [])
-        invitee_count = len(invitees) if isinstance(invitees, list) else 0
-        legacy_count = max(
-            invitee_count,
-            int(info.get("referrals_count", 0) or 0),
-            int(info.get("referral_bonus", 0) or 0),
-        )
-        return min(MAX_REFERRAL_COUNT, max(0, legacy_count)) * REFERRAL_TOKENS_PER_REFERRAL
-    except (TypeError, ValueError):
-        return 0
 
 
 def _active_admin_token_bonus(user_id: int) -> int:
