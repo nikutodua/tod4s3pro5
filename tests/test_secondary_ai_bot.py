@@ -175,7 +175,6 @@ def test_group_ai_response_shows_typing_and_visible_working_message(monkeypatch)
         secondary._JOIN_CONFIRMED.add(user_id)
         monkeypatch.setattr(secondary, "_rate_allowed", lambda _user_id: True)
         def fake_dispatch(_user_id, _history, **kwargs):
-            kwargs["on_delta"]("Primer fragmento")
             return {"ok": True, "reply": "Respuesta de prueba"}, 200
 
         monkeypatch.setattr(secondary, "dispatch_telegram_ai_chat", fake_dispatch)
@@ -187,7 +186,7 @@ def test_group_ai_response_shows_typing_and_visible_working_message(monkeypatch)
         assert bot.actions == [(chat_id, secondary.ChatAction.TYPING)]
         progress = update.effective_message.sent[0]
         assert "está trabajando" in progress.text
-        assert any(text.startswith("✍️\nPrimer fragmento") for text, _ in progress.edits)
+        assert not any(text.startswith("✍️\n") for text, _ in progress.edits)
         assert progress.edits[-1][0].startswith("Respuesta de prueba")
         assert "Te quedan" in progress.edits[-1][0]
         assert any(
@@ -328,7 +327,7 @@ def test_secondary_bot_does_not_read_ai_provider_key():
     assert "dispatch_telegram_ai_chat" in source
 
 
-def test_question_quota_is_ten_questions_per_rolling_ten_hours(monkeypatch, tmp_path):
+def test_question_quota_is_300_tokens_per_rolling_24_hours(monkeypatch, tmp_path):
     user_id = 734
     state_file = tmp_path / "bot_state.json"
     monkeypatch.setattr(secondary, "STATE_FILE", state_file)
@@ -336,7 +335,11 @@ def test_question_quota_is_ten_questions_per_rolling_ten_hours(monkeypatch, tmp_
     clock = [1_800_000_000.0]
     monkeypatch.setattr(secondary.time, "time", lambda: clock[0])
 
-    assert all(secondary._rate_allowed(user_id) for _ in range(10))
+    assert secondary.QUESTION_LIMIT == 300
+    assert secondary.QUESTION_WINDOW_SECONDS == 24 * 60 * 60
+    for _ in range(60):
+        assert secondary._rate_allowed(user_id)
+        secondary._commit_question(user_id, 5)
     assert not secondary._rate_allowed(user_id)
     assert secondary._quota_status(user_id)[0] == 0
 
@@ -344,6 +347,7 @@ def test_question_quota_is_ten_questions_per_rolling_ten_hours(monkeypatch, tmp_
     assert not secondary._rate_allowed(user_id)
     clock[0] += 2
     assert secondary._rate_allowed(user_id)
+    secondary._refund_question(user_id)
 
 
 def test_quota_is_persisted_between_bot_restarts(monkeypatch, tmp_path):
@@ -490,7 +494,7 @@ def test_markdown_code_answers_are_rendered_as_copyable_telegram_code_blocks():
     assert "</code></pre>" in rendered
 
 
-def test_telegram_ai_backend_uses_code_instructions_and_ten_hour_cap(monkeypatch):
+def test_telegram_ai_backend_uses_code_instructions_and_five_token_message_cost(monkeypatch):
     monkeypatch.setenv("IASINCENSURA", "sk-notrack-test-key-for-telegram")
     monkeypatch.setattr(web_store, "_AI_TELEGRAM_REQUESTS_BY_USER", {})
     clock = [1_800_100_000.0]
@@ -513,31 +517,27 @@ def test_telegram_ai_backend_uses_code_instructions_and_ten_hour_cap(monkeypatch
 
     monkeypatch.setattr(web_store.urllib.request, "urlopen", fake_urlopen)
     messages = [{"role": "user", "content": "Escribe un ejemplo en Python"}]
-    for _ in range(10):
+    for _ in range(60):
         payload, status = web_store.dispatch_telegram_ai_chat(959, messages)
-        assert status == 200 and payload["ok"]
-    limited, status = web_store.dispatch_telegram_ai_chat(959, messages)
-    assert status == 429
-    assert limited["error"] == "ai_10_hour_limit"
-    extra, status = web_store.dispatch_telegram_ai_chat(959, messages, question_limit=11)
-    assert status == 200 and extra["ok"]
+        assert status == 200 and payload["ok"] and payload["tokens_used"] == 5
+    extra, status = web_store.dispatch_telegram_ai_chat(959, messages, question_limit=305)
+    assert status == 200 and extra["ok"] and extra["tokens_used"] == 5
     assert captured["body"]["max_tokens"] == 512
     assert "solución ejecutable" in captured["body"]["messages"][0]["content"]
     for _ in range(12):
         payload, status = web_store.dispatch_telegram_ai_chat(959, messages, bypass_quota=True)
         assert status == 200 and payload["ok"]
-    assert len(web_store._AI_TELEGRAM_REQUESTS_BY_USER[959]) == 11
+    assert web_store._AI_TELEGRAM_REQUESTS_BY_USER.get(959, []) == []
 
     clock[0] += secondary.QUESTION_WINDOW_SECONDS + 1
     payload, status = web_store.dispatch_telegram_ai_chat(959, messages)
     assert status == 200 and payload["ok"]
 
 
-def test_telegram_ai_streams_response_fragments_as_they_arrive(monkeypatch):
+def test_telegram_ai_validates_complete_response_before_returning_it(monkeypatch):
     monkeypatch.setenv("IASINCENSURA", "sk-notrack-test-key-for-telegram")
     monkeypatch.setattr(web_store, "_AI_TELEGRAM_REQUESTS_BY_USER", {})
     captured = {}
-    fragments = []
 
     class Response:
         def __enter__(self):
@@ -546,11 +546,8 @@ def test_telegram_ai_streams_response_fragments_as_they_arrive(monkeypatch):
         def __exit__(self, *_args):
             return False
 
-        def __iter__(self):
-            for text in ("Hola", " mundo"):
-                event = {"choices": [{"delta": {"content": text}}]}
-                yield ("data: " + json.dumps(event) + "\n\n").encode()
-            yield b"data: [DONE]\n\n"
+        def read(self, _limit):
+            return json.dumps({"choices": [{"message": {"content": "Hola mundo"}}]}).encode()
 
     def fake_urlopen(request, timeout):
         captured["body"] = json.loads(request.data.decode())
@@ -559,12 +556,10 @@ def test_telegram_ai_streams_response_fragments_as_they_arrive(monkeypatch):
     monkeypatch.setattr(web_store.urllib.request, "urlopen", fake_urlopen)
     payload, status = web_store.dispatch_telegram_ai_chat(
         959, [{"role": "user", "content": "Saluda"}], bypass_quota=True,
-        on_delta=fragments.append,
     )
     assert status == 200
-    assert payload == {"ok": True, "reply": "Hola mundo"}
-    assert fragments == ["Hola", " mundo"]
-    assert captured["body"]["stream"] is True
+    assert payload == {"ok": True, "reply": "Hola mundo", "tokens_used": 5}
+    assert captured["body"]["stream"] is False
     assert captured["body"]["max_tokens"] == 192
 
 
@@ -688,21 +683,21 @@ def test_delegated_main_bot_admin_is_loaded_for_quota_exemption(monkeypatch, tmp
     assert admin_id in secondary.ADMIN_USER_IDS
 
 
-def test_referral_reward_is_unique_and_adds_one_question_up_to_cap(monkeypatch, tmp_path):
+def test_referral_reward_is_unique_and_adds_100_tokens(monkeypatch, tmp_path):
     monkeypatch.setattr(secondary, "STATE_FILE", tmp_path / "bot_state.json")
     inviter, invited = 987_001, 987_002
-    secondary._USERS[inviter] = {"referral_bonus": secondary.MAX_REFERRAL_BONUS - 1, "referrals": []}
+    secondary._USERS[inviter] = {"referral_bonus": 0, "referrals": []}
     secondary._USERS[invited] = {"pending_referrer_id": inviter}
     assert secondary._complete_referral(invited)
     assert not secondary._complete_referral(invited)
-    assert secondary._USERS[inviter]["referral_bonus"] == secondary.MAX_REFERRAL_BONUS
+    assert secondary._USERS[inviter]["referral_bonus"] == 100
     assert secondary._USERS[inviter]["referrals"] == [invited]
-    assert secondary._question_limit(inviter) == secondary.QUESTION_LIMIT + secondary.MAX_REFERRAL_BONUS
+    assert secondary._question_limit(inviter) == secondary.QUESTION_LIMIT + 100
     secondary._USERS.pop(inviter, None)
     secondary._USERS.pop(invited, None)
     secondary._load_state()
     assert secondary._USERS[inviter]["referrals_count"] == 1
-    assert secondary._USERS[inviter]["referral_bonus"] == secondary.MAX_REFERRAL_BONUS
+    assert secondary._USERS[inviter]["referral_bonus"] == 100
 
 
 def test_chat_history_is_persisted_in_bot_state_and_shown_to_admin(monkeypatch, tmp_path):
@@ -729,10 +724,12 @@ def test_quota_status_includes_referral_questions():
     user_id = 987_004
     old_user = secondary._USERS.get(user_id)
     old_questions = secondary._QUESTIONS.get(user_id)
+    old_balance = secondary._TOKEN_BALANCES.get(user_id)
     secondary._USERS[user_id] = {"referral_bonus": 2}
-    secondary._QUESTIONS[user_id] = [secondary.time.time()] * secondary.QUESTION_LIMIT
+    secondary._QUESTIONS[user_id] = [secondary.time.time()] * 60
+    secondary._TOKEN_BALANCES[user_id] = {"balance": 200, "updated_at": secondary.time.time()}
     try:
-        assert secondary._quota_status(user_id)[0] == 2
+        assert secondary._quota_status(user_id)[0] == 200
     finally:
         if old_user is None:
             secondary._USERS.pop(user_id, None)
@@ -742,6 +739,10 @@ def test_quota_status_includes_referral_questions():
             secondary._QUESTIONS.pop(user_id, None)
         else:
             secondary._QUESTIONS[user_id] = old_questions
+        if old_balance is None:
+            secondary._TOKEN_BALANCES.pop(user_id, None)
+        else:
+            secondary._TOKEN_BALANCES[user_id] = old_balance
 
 
 def test_user_buttons_open_remaining_quota_and_referral_share_link():
@@ -750,6 +751,7 @@ def test_user_buttons_open_remaining_quota_and_referral_share_link():
         secondary._JOIN_CONFIRMED.add(user_id)
         secondary._USERS[user_id] = {"referrals_count": 3, "referral_bonus": 2}
         secondary._QUESTIONS.pop(user_id, None)
+        secondary._TOKEN_BALANCES.pop(user_id, None)
         menu_labels = [
             button.text
             for row in secondary._user_keyboard().inline_keyboard
@@ -770,10 +772,10 @@ def test_user_buttons_open_remaining_quota_and_referral_share_link():
             assert options["reply_markup"] is not None
             if action == "quota":
                 assert "<b>Tus tokens</b>" in text
-                assert "Te quedan <b>12/12 tokens</b>" in text
+                assert "Te quedan <b>600 tokens</b>" in text
             else:
                 assert "Invitaciones confirmadas: <b>3</b>" in text
-                assert "Tokens extra: <b>2/10</b>" in text
+                assert "Tokens extra: <b>300/1000</b>" in text
                 assert any(
                     button.url and "t.me/share/url" in button.url
                     for row in options["reply_markup"].inline_keyboard
@@ -840,26 +842,28 @@ def test_admin_token_adjustments_are_temporary_and_persisted(monkeypatch, tmp_pa
             secondary._QUESTIONS[user_id] = old_questions
 
 
-def test_temporary_admin_tokens_do_not_delay_renewal_quota(monkeypatch, tmp_path):
+def test_temporary_admin_tokens_extend_daily_token_quota(monkeypatch, tmp_path):
     user_id = 987_019
     monkeypatch.setattr(secondary, "STATE_FILE", tmp_path / "renewal-state.json")
     old_user = secondary._USERS.get(user_id)
     old_questions = secondary._QUESTIONS.get(user_id)
+    old_balance = secondary._TOKEN_BALANCES.get(user_id)
     was_renewal = user_id in secondary._RENEWAL_USERS
     secondary._USERS[user_id] = {
-        "admin_token_bonus": 4,
+        "admin_token_bonus": 5,
         "admin_token_bonus_expires_at": secondary.time.time() + 3600,
     }
-    secondary._QUESTIONS[user_id] = [secondary.time.time()] * secondary.QUESTION_LIMIT
+    secondary._QUESTIONS[user_id] = []
+    secondary._TOKEN_BALANCES[user_id] = {"balance": secondary.QUESTION_LIMIT, "updated_at": secondary.time.time()}
     secondary._RENEWAL_USERS.discard(user_id)
     try:
-        secondary._commit_question(user_id)
         assert user_id not in secondary._RENEWAL_USERS
-        assert secondary._question_limit(user_id) == secondary.QUESTION_LIMIT + 4
+        assert secondary._question_limit(user_id) == secondary.QUESTION_LIMIT + 5
         assert secondary._rate_allowed(user_id) is True
+        secondary._refund_question(user_id)
         secondary._USERS[user_id]["admin_token_bonus_expires_at"] = secondary.time.time() - 1
         secondary._quota_status(user_id)
-        assert user_id in secondary._RENEWAL_USERS
+        assert secondary._RENEWAL_USERS.isdisjoint({user_id})
         assert secondary._active_admin_token_bonus(user_id) == 0
         assert secondary._question_limit(user_id) == secondary.RENEWAL_QUESTION_LIMIT
     finally:
@@ -871,6 +875,10 @@ def test_temporary_admin_tokens_do_not_delay_renewal_quota(monkeypatch, tmp_path
             secondary._QUESTIONS.pop(user_id, None)
         else:
             secondary._QUESTIONS[user_id] = old_questions
+        if old_balance is None:
+            secondary._TOKEN_BALANCES.pop(user_id, None)
+        else:
+            secondary._TOKEN_BALANCES[user_id] = old_balance
         if was_renewal:
             secondary._RENEWAL_USERS.add(user_id)
         else:
@@ -980,7 +988,7 @@ def test_admin_error_panel_explains_fallback_error_without_exposing_secrets():
         secondary._RECENT_ERRORS[:] = previous
 
 
-def test_initial_quota_transitions_to_five_only_after_tenth_success(monkeypatch, tmp_path):
+def test_each_successful_ai_message_costs_five_tokens(monkeypatch, tmp_path):
     async def run():
         user_id = 9_870_090
         state_file = tmp_path / "quota-transition.json"
@@ -994,22 +1002,21 @@ def test_initial_quota_transitions_to_five_only_after_tenth_success(monkeypatch,
             lambda *_args, **_kwargs: ({"ok": True, "reply": "Listo"}, 200),
         )
 
-        for index in range(10):
+        for index in range(3):
             update = FakeUpdate(user_id, text=f"Pregunta {index}")
             await secondary._chat(update, SimpleNamespace(bot=FakeBot()))
             assert update.effective_message.sent[0].edits[-1][0].startswith("Listo")
-            if index < 9:
-                assert user_id not in secondary._RENEWAL_USERS
-        assert user_id in secondary._RENEWAL_USERS
-        assert secondary._question_limit(user_id) == 5
-        assert len(secondary._QUESTIONS[user_id]) == 10
+            assert "consume 5 tokens" in update.effective_message.sent[0].edits[-1][0]
+        assert user_id not in secondary._RENEWAL_USERS
+        assert secondary._question_limit(user_id) == 285
+        assert len(secondary._QUESTIONS[user_id]) == 3
 
         # The phase survives a process restart through the persistent state file.
         secondary._QUESTIONS.pop(user_id, None)
         secondary._RENEWAL_USERS.discard(user_id)
         secondary._load_state()
-        assert user_id in secondary._RENEWAL_USERS
-        assert secondary._question_limit(user_id) == 5
+        assert user_id not in secondary._RENEWAL_USERS
+        assert secondary._question_limit(user_id) == 285
 
     try:
         asyncio.run(run())

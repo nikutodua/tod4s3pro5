@@ -48,10 +48,12 @@ MAX_HISTORY = 6
 MAX_STORED_MESSAGES = 20
 MAX_STORED_MESSAGE_CHARS = 1_200
 MAX_CONTEXT_CHARS = 8_000
-QUESTION_LIMIT = 10
-RENEWAL_QUESTION_LIMIT = 5
-QUESTION_WINDOW_SECONDS = 10 * 60 * 60
-MAX_REFERRAL_BONUS = 10
+QUESTION_LIMIT = 300
+RENEWAL_QUESTION_LIMIT = 300
+QUESTION_WINDOW_SECONDS = 24 * 60 * 60
+REFERRAL_TOKENS_PER_REFERRAL = 100
+MAX_REFERRAL_COUNT = 10
+MAX_REFERRAL_BONUS = REFERRAL_TOKENS_PER_REFERRAL * MAX_REFERRAL_COUNT
 MAX_TRACKED_REFERRALS = 500
 AI_PERSONAS = {
     "normal": ("🤖 IA Normal", "Responde con claridad y equilibrio, sin adoptar un rol especial."),
@@ -74,6 +76,8 @@ STATE_FILE = Path(os.getenv("SECONDARY_AI_BOT_STATE_FILE", "/data/secondary_ai_b
 _RATE_LOCK = threading.RLock()
 _RECENT = defaultdict(list)
 _QUESTIONS: dict[int, list[float]] = defaultdict(list)
+_PENDING_TOKEN_USERS: set[int] = set()
+_TOKEN_BALANCES: dict[int, dict[str, float | int]] = {}
 _RENEWAL_USERS: set[int] = set()
 _HISTORY: dict[tuple[int, int], list[dict[str, str]]] = defaultdict(list)
 _JOIN_CONFIRMED: set[int] = set()
@@ -105,6 +109,8 @@ def _stored_history(items: list[dict[str, str]]) -> list[dict[str, str]]:
 def _save_state_locked() -> None:
     data = {
         "questions": {str(user_id): values for user_id, values in _QUESTIONS.items()},
+        "token_quota_version": 3,
+        "token_balances": {str(user_id): value for user_id, value in _TOKEN_BALANCES.items()},
         "renewal_users": sorted(_RENEWAL_USERS),
         "users": {str(user_id): value for user_id, value in _USERS.items()},
         "history": {f"{chat_id}:{user_id}": _stored_history(items) for (chat_id, user_id), items in _HISTORY.items()},
@@ -130,7 +136,8 @@ def _load_state() -> None:
         data = json.loads(STATE_FILE.read_text(encoding="utf-8"))
         with _RATE_LOCK:
             for key, values in data.get("questions", {}).items():
-                _QUESTIONS[int(key)] = [float(value) for value in values if isinstance(value, (int, float))]
+                loaded = [float(value) for value in values if isinstance(value, (int, float))]
+                _QUESTIONS[int(key)] = loaded[-5000:]
             renewal_users = data.get("renewal_users")
             if isinstance(renewal_users, list):
                 _RENEWAL_USERS.update(
@@ -139,12 +146,22 @@ def _load_state() -> None:
                 )
             for key, value in data.get("users", {}).items():
                 _USERS[int(key)] = value if isinstance(value, dict) else {}
-            if not isinstance(renewal_users, list):
-                now = time.time()
-                for user_id, values in _QUESTIONS.items():
-                    recent = [value for value in values if now - value < QUESTION_WINDOW_SECONDS]
-                    if len(recent) >= _initial_question_limit(user_id):
-                        _RENEWAL_USERS.add(user_id)
+            saved_balances = data.get("token_balances", {})
+            if isinstance(saved_balances, dict):
+                for key, value in saved_balances.items():
+                    if isinstance(value, dict):
+                        try:
+                            balance = max(0, int(value.get("balance", 0)))
+                            updated_at = float(value.get("updated_at", time.time()))
+                            _TOKEN_BALANCES[int(key)] = {"balance": balance, "updated_at": updated_at}
+                        except (TypeError, ValueError):
+                            continue
+            now = time.time()
+            for user_id in _USERS:
+                if user_id not in _TOKEN_BALANCES:
+                    recent_spend = 5 * sum(stamp > now - QUESTION_WINDOW_SECONDS for stamp in _QUESTIONS.get(user_id, []))
+                    initial = QUESTION_LIMIT + _referral_bonus(user_id) - recent_spend
+                    _TOKEN_BALANCES[user_id] = {"balance": max(0, initial), "updated_at": now}
             for key, items in data.get("history", {}).items():
                 chat_id, user_id = (int(part) for part in key.split(":", 1))
                 if isinstance(items, list):
@@ -369,40 +386,79 @@ async def _stream_answer_preview(message, chunks: asyncio.Queue) -> None:
             return
 
 
+def _ensure_token_balance_locked(user_id: int, now: float | None = None) -> tuple[int, bool]:
+    """Create a 300-token wallet and accrue another 300 for each elapsed 24-hour period."""
+    current_time = time.time() if now is None else now
+    wallet = _TOKEN_BALANCES.get(user_id)
+    changed = False
+    if wallet is None:
+        recent_spend = sum(
+            stamp > current_time - QUESTION_WINDOW_SECONDS
+            for stamp in _QUESTIONS.get(user_id, [])
+        )
+        balance = max(0, QUESTION_LIMIT + _referral_bonus(user_id) - recent_spend)
+        wallet = _TOKEN_BALANCES[user_id] = {"balance": balance, "updated_at": current_time}
+        changed = True
+    try:
+        balance = max(0, int(wallet.get("balance", 0)))
+        updated_at = float(wallet.get("updated_at", current_time))
+    except (TypeError, ValueError):
+        balance, updated_at = QUESTION_LIMIT, current_time
+    if current_time - updated_at >= QUESTION_WINDOW_SECONDS:
+        periods = int((current_time - updated_at) // QUESTION_WINDOW_SECONDS)
+        balance += periods * QUESTION_LIMIT
+        updated_at += periods * QUESTION_WINDOW_SECONDS
+        changed = True
+    wallet.update({"balance": balance, "updated_at": updated_at})
+    return balance, changed
+
+
 def _rate_allowed(user_id: int) -> bool:
     now = time.time()
     with _RATE_LOCK:
         _RECENT[user_id] = [value for value in _RECENT[user_id] if now - value < 60]
         _QUESTIONS[user_id] = [value for value in _QUESTIONS[user_id] if now - value < QUESTION_WINDOW_SECONDS]
-        if _maybe_mark_renewal(user_id, _QUESTIONS[user_id]):
+        balance, changed = _ensure_token_balance_locked(user_id, now)
+        if changed:
             _save_state_locked()
-        if len(_QUESTIONS[user_id]) >= _question_limit(user_id):
+        if user_id in _PENDING_TOKEN_USERS or balance + _active_admin_token_bonus(user_id) < 5:
             return False
         _RECENT[user_id].append(now)
-        _QUESTIONS[user_id].append(now)
-        _save_state_locked()
+        _PENDING_TOKEN_USERS.add(user_id)
         return True
 
 
 def _refund_question(user_id: int) -> None:
-    """Devuelve el cupo reservado si la IA no produjo una respuesta."""
+    """Libera la reserva local si la IA no confirma el consumo de tokens."""
     with _RATE_LOCK:
-        if _QUESTIONS.get(user_id):
-            _QUESTIONS[user_id].pop()
+        _PENDING_TOKEN_USERS.discard(user_id)
         if _RECENT.get(user_id):
             _RECENT[user_id].pop()
-        _save_state_locked()
 
 
-def _commit_question(user_id: int) -> None:
-    """Marca como consumada la transición a cuota renovada tras una respuesta exitosa."""
+def _commit_question(user_id: int, tokens_used: int = 5) -> None:
+    """Deduct five tokens from the accumulated wallet and persist the usage event."""
     with _RATE_LOCK:
+        _PENDING_TOKEN_USERS.discard(user_id)
+        balance, _changed = _ensure_token_balance_locked(user_id)
+        admin_tokens = _active_admin_token_bonus(user_id)
+        spent_from_admin = min(5, admin_tokens)
+        spent = 5 - spent_from_admin
+        wallet = _TOKEN_BALANCES[user_id]
+        wallet["balance"] = max(0, balance - spent)
+        if spent_from_admin:
+            remaining_admin = admin_tokens - spent_from_admin
+            if remaining_admin:
+                _USERS[user_id]["admin_token_bonus"] = remaining_admin
+            else:
+                _USERS[user_id].pop("admin_token_bonus", None)
+                _USERS[user_id].pop("admin_token_bonus_expires_at", None)
         now = time.time()
         values = [value for value in _QUESTIONS.get(user_id, [])
                   if now - value < QUESTION_WINDOW_SECONDS]
+        values.append(now)
         _QUESTIONS[user_id] = values
-        if _maybe_mark_renewal(user_id, values):
-            _save_state_locked()
+        _save_state_locked()
 
 
 def _bounded_history(history: list[dict[str, str]]) -> list[dict[str, str]]:
@@ -427,17 +483,29 @@ def _quota_status(user_id: int) -> tuple[int, float]:
     with _RATE_LOCK:
         values = [value for value in _QUESTIONS.get(user_id, []) if now - value < QUESTION_WINDOW_SECONDS]
         _QUESTIONS[user_id] = values
-        if _maybe_mark_renewal(user_id, values):
+        balance, changed = _ensure_token_balance_locked(user_id, now)
+        if changed:
             _save_state_locked()
-        limit = _question_limit(user_id)
-        if len(values) < limit:
-            return limit - len(values), 0
-        return 0, max(0, QUESTION_WINDOW_SECONDS - (now - min(values)))
+        available = balance + _active_admin_token_bonus(user_id)
+        if available >= 5:
+            return available, 0
+        updated_at = float(_TOKEN_BALANCES[user_id]["updated_at"])
+        return available, max(0, updated_at + QUESTION_WINDOW_SECONDS - now)
 
 
 def _referral_bonus(user_id: int) -> int:
+    info = _USERS.get(user_id, {})
     try:
-        return max(0, min(MAX_REFERRAL_BONUS, int(_USERS.get(user_id, {}).get("referral_bonus", 0))))
+        if int(info.get("referral_bonus_version", 1)) >= 2:
+            return max(0, min(MAX_REFERRAL_BONUS, int(info.get("referral_bonus", 0))))
+        invitees = info.get("referrals", [])
+        invitee_count = len(invitees) if isinstance(invitees, list) else 0
+        legacy_count = max(
+            invitee_count,
+            int(info.get("referrals_count", 0) or 0),
+            int(info.get("referral_bonus", 0) or 0),
+        )
+        return min(MAX_REFERRAL_COUNT, max(0, legacy_count)) * REFERRAL_TOKENS_PER_REFERRAL
     except (TypeError, ValueError):
         return 0
 
@@ -472,7 +540,7 @@ def _adjust_admin_tokens(user_id: int, delta: int) -> tuple[int, int]:
 
 
 def _initial_question_limit(user_id: int) -> int:
-    return min(1000, QUESTION_LIMIT + _referral_bonus(user_id) + _active_admin_token_bonus(user_id))
+    return _question_limit(user_id)
 
 
 def _maybe_mark_renewal(user_id: int, values: list[float]) -> bool:
@@ -484,8 +552,11 @@ def _maybe_mark_renewal(user_id: int, values: list[float]) -> bool:
 
 
 def _question_limit(user_id: int) -> int:
-    base = RENEWAL_QUESTION_LIMIT if user_id in _RENEWAL_USERS else QUESTION_LIMIT
-    return min(1000, base + _referral_bonus(user_id) + _active_admin_token_bonus(user_id))
+    with _RATE_LOCK:
+        balance, changed = _ensure_token_balance_locked(user_id)
+        if changed:
+            _save_state_locked()
+        return balance + _active_admin_token_bonus(user_id)
 
 
 def _complete_referral(user_id: int) -> bool:
@@ -500,12 +571,14 @@ def _complete_referral(user_id: int) -> bool:
         inviter = _USERS.get(referrer_id)
         if inviter is None:
             return False
+        current_bonus = _referral_bonus(referrer_id)
         invitees = inviter.setdefault("referrals", [])
         if not isinstance(invitees, list):
             invitees = inviter["referrals"] = []
         if user_id in invitees:
             invited["referral_rewarded"] = True
             return False
+        balance, _changed = _ensure_token_balance_locked(referrer_id)
         try:
             referral_count = max(len(invitees), int(inviter.get("referrals_count", len(invitees)) or 0))
         except (TypeError, ValueError):
@@ -513,14 +586,15 @@ def _complete_referral(user_id: int) -> bool:
         invitees.append(user_id)
         inviter["referrals"] = invitees[-MAX_TRACKED_REFERRALS:]
         inviter["referrals_count"] = referral_count + 1
-        try:
-            current_bonus = max(0, int(inviter.get("referral_bonus", 0) or 0))
-        except (TypeError, ValueError):
-            current_bonus = 0
-        inviter["referral_bonus"] = min(MAX_REFERRAL_BONUS, current_bonus + 1)
+        inviter["referral_bonus"] = min(
+            MAX_REFERRAL_BONUS, current_bonus + REFERRAL_TOKENS_PER_REFERRAL
+        )
+        inviter["referral_bonus_version"] = 2
+        if current_bonus < MAX_REFERRAL_BONUS:
+            _TOKEN_BALANCES[referrer_id]["balance"] = balance + REFERRAL_TOKENS_PER_REFERRAL
         invited["referral_rewarded"] = True
         _save_state_locked()
-        return True
+        return current_bonus < MAX_REFERRAL_BONUS
 
 
 def _record_error(error: Exception) -> None:
@@ -593,7 +667,7 @@ def _admin_panel_text() -> str:
             _QUESTIONS[user_id] = valid
             if valid:
                 active_users += 1
-                window_requests += len(valid)
+                window_requests += len(valid) * 5
         for user_id, values in list(_RECENT.items()):
             valid = [value for value in values if value > minute_ago]
             _RECENT[user_id] = valid
@@ -604,10 +678,10 @@ def _admin_panel_text() -> str:
         f"{'🟢' if _AI_ENABLED else '🔴'} <b>IA:</b> {'activa' if _AI_ENABLED else 'pausada'}\n"
         f"👥 <b>Usuarios registrados:</b> {len(_USERS)}\n"
         f"🚫 <b>Usuarios bloqueados:</b> {len(_BANNED_USERS)}\n"
-        f"📈 <b>Usuarios con tokens usados en las últimas 10 h:</b> {active_users}\n"
-        f"💬 <b>Tokens consumidos en las últimas 10 h:</b> {window_requests}\n"
-        f"⚡ <b>Tokens usados en el último minuto:</b> {recent_requests}\n"
-        f"🎯 <b>Cuota por usuario:</b> {QUESTION_LIMIT} tokens iniciales; después {RENEWAL_QUESTION_LIMIT} por cada ventana móvil de 10 h\n\n"
+        f"📈 <b>Usuarios con tokens usados en las últimas 24 h:</b> {active_users}\n"
+        f"💬 <b>Tokens consumidos en las últimas 24 h:</b> {window_requests}\n"
+        f"⚡ <b>Mensajes en el último minuto:</b> {recent_requests}\n"
+        f"🎯 <b>Cuota por usuario:</b> {QUESTION_LIMIT} tokens cada 24 h; los referidos añaden {REFERRAL_TOKENS_PER_REFERRAL} tokens cada uno\n\n"
         "Los tokens extra por referidos se suman a la cuota. El límite se cuenta por usuario, también en grupos."
     )
 
@@ -622,7 +696,7 @@ def _admin_stats_text() -> str:
             if any(value > window_start for value in values)
         )
         window_requests = sum(
-            sum(value > window_start for value in values)
+            5 * sum(value > window_start for value in values)
             for values in _QUESTIONS.values()
         )
         recent_requests = sum(
@@ -633,10 +707,10 @@ def _admin_stats_text() -> str:
         "📊 <b>Estadísticas · AiTod4S3</b>\n\n"
         f"👥 Usuarios registrados: <b>{len(_USERS)}</b>\n"
         f"🚫 Usuarios bloqueados: <b>{len(_BANNED_USERS)}</b>\n"
-        f"🟢 Usuarios que usaron tokens en las últimas 10 h: <b>{active_users}</b>\n"
-        f"💬 Tokens consumidos en las últimas 10 h: <b>{window_requests}</b>\n"
-        f"⚡ Tokens usados en el último minuto: <b>{recent_requests}</b>\n"
-        f"🎯 Cuota por usuario: <b>{QUESTION_LIMIT} tokens iniciales; luego {RENEWAL_QUESTION_LIMIT} cada 10 h</b>\n"
+        f"🟢 Usuarios que usaron tokens en las últimas 24 h: <b>{active_users}</b>\n"
+        f"💬 Tokens consumidos en las últimas 24 h: <b>{window_requests}</b>\n"
+        f"⚡ Mensajes en el último minuto: <b>{recent_requests}</b>\n"
+        f"🎯 Cuota por usuario: <b>{QUESTION_LIMIT} tokens cada 24 h + bonos por referido</b>\n"
         f"🤖 Estado de IA: <b>{'activa' if _AI_ENABLED else 'pausada'}</b>"
     )
 
@@ -737,8 +811,8 @@ def _admin_user_detail(user_id: int) -> tuple[str, InlineKeyboardMarkup]:
     text = (
         f"👤 <b>{name}</b> (@{username})\n"
         f"🆔 <code>{user_id}</code>\n"
-        f"📊 Tokens disponibles: {remaining}/{_question_limit(user_id)}\n"
-        + (f"🎁 Tokens extra del administrador: {admin_bonus} (ventana de 10 h)\n" if admin_bonus else "")
+        f"📊 Tokens disponibles: {remaining}\n"
+        + (f"🎁 Tokens extra del administrador: {admin_bonus} (24 horas)\n" if admin_bonus else "")
         + (f"⏳ Próximo token en aproximadamente {minutes} min\n" if remaining == 0 else "")
         + f"🚦 Estado: {'bloqueado' if user_id in _BANNED_USERS else 'activo'}"
     )
@@ -901,7 +975,7 @@ async def _admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             text, keyboard = "ID de usuario no válido.", _admin_back_keyboard()
         else:
             context.user_data["admin_awaiting_token_adjustment"] = target_id
-            text, keyboard = f"🎟️ <b>Ajustar tokens</b> · <code>{target_id}</code>\n\nEscribe un número positivo para añadir tokens o negativo para quitar tokens extra del administrador (por ejemplo: <code>+5</code> o <code>-2</code>). El cambio durará hasta 10 horas y requiere confirmación.", _admin_back_keyboard()
+            text, keyboard = f"🎟️ <b>Ajustar tokens</b> · <code>{target_id}</code>\n\nEscribe un número positivo para añadir tokens o negativo para quitar tokens extra del administrador (por ejemplo: <code>+5</code> o <code>-2</code>). El cambio durará 24 horas y requiere confirmación.", _admin_back_keyboard()
     elif action == "tokens:confirm":
         draft = context.user_data.pop("admin_token_adjustment_draft", {})
         if not isinstance(draft, dict) or not draft:
@@ -1067,7 +1141,7 @@ async def _admin_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             InlineKeyboardButton("❌ Cancelar", callback_data="secondary:admin:tokens:cancel", style="danger"),
         ]])
         await message.reply_text(
-            f"🎟️ <b>Confirmar ajuste</b>\n\nUsuario: <code>{token_target}</code>\nCambio: <b>{delta:+d} tokens</b>\nVigencia: hasta 10 horas.",
+            f"🎟️ <b>Confirmar ajuste</b>\n\nUsuario: <code>{token_target}</code>\nCambio: <b>{delta:+d} tokens</b>\nVigencia: hasta 24 horas.",
             reply_markup=markup,
             parse_mode=ParseMode.HTML,
         )
@@ -1128,7 +1202,7 @@ async def _start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         rewarded = _complete_referral(update.effective_user.id)
         await update.effective_message.reply_text(
             "✅ <b>Acceso confirmado.</b> Envíame un mensaje y te responderé con la IA."
-            + ("\n🎁 Tu invitación fue registrada; el invitador recibió un token extra." if rewarded else ""),
+            + (f"\n🎁 Tu invitación fue registrada; el invitador recibió {REFERRAL_TOKENS_PER_REFERRAL} tokens extra." if rewarded else ""),
             reply_markup=_user_keyboard() if update.effective_chat.type == "private" else None,
             parse_mode=ParseMode.HTML,
         )
@@ -1164,8 +1238,8 @@ async def _verify(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         _save_state_locked()
     rewarded = _complete_referral(update.effective_user.id)
     await query.edit_message_text(
-            "✅ <b>Acceso confirmado.</b> Ya puedes escribir aquí; cada mensaje usa tokens."
-        + ("\n🎁 La invitación quedó confirmada; tu invitador recibió un token extra." if rewarded else ""),
+            "✅ <b>Acceso confirmado.</b> Ya puedes escribir aquí; se descontarán los tokens reales usados por la IA."
+        + (f"\n🎁 La invitación quedó confirmada; tu invitador recibió {REFERRAL_TOKENS_PER_REFERRAL} tokens extra." if rewarded else ""),
         reply_markup=(
             _user_keyboard()
             if getattr(getattr(update, "effective_chat", None), "type", None) == "private"
@@ -1186,22 +1260,18 @@ async def _reset(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
 def _quota_text(user_id: int) -> str:
     remaining, wait_seconds = _quota_status(user_id)
-    phase = (
-        f"Renovación: <b>{RENEWAL_QUESTION_LIMIT} tokens</b> cada 10 horas"
-        if user_id in _RENEWAL_USERS
-        else f"Tokens iniciales: <b>{QUESTION_LIMIT}</b>; después, <b>{RENEWAL_QUESTION_LIMIT} tokens</b> cada 10 horas"
-    )
+    phase = f"Cuota: <b>{QUESTION_LIMIT} tokens cada 24 horas</b>"
     bonus = _referral_bonus(user_id)
     if bonus:
         phase += f" + {bonus} extra{'' if bonus == 1 else 's'} por referidos"
     text = (
         "🎟️ <b>Tus tokens</b>\n\n"
-        f"🎟️ Te quedan <b>{remaining}/{_question_limit(user_id)} tokens</b>.\n"
-        f"↻ {phase}.\n<i>Un token permite enviar un mensaje a la IA.</i>"
+        f"🎟️ Te quedan <b>{remaining} tokens</b>.\n"
+        f"↻ {phase}.\n<i>Recibes 300 tokens por cada 24 horas completas, se acumulan sin vencerse y cada mensaje consume 5 tokens.</i>"
     )
-    if remaining == 0:
+    if remaining < 5:
         minutes = int(wait_seconds // 60)
-        text += f"\n⏳ Próximo token disponible en aproximadamente {minutes // 60} h {minutes % 60} min."
+        text += f"\n⏳ Próximo mensaje disponible en aproximadamente {minutes // 60} h {minutes % 60} min."
     return text
 
 
@@ -1226,8 +1296,8 @@ async def _referral_view(user_id: int, bot) -> tuple[str, InlineKeyboardMarkup]:
         "👥 <b>Programa de referidos</b>\n\n"
         f"📈 Invitaciones confirmadas: <b>{count}</b>\n"
         f"🎟️ Tokens extra: <b>{bonus}/{MAX_REFERRAL_BONUS}</b>\n\n"
-        "Cada amistad que se una a los dos canales y confirme su acceso te regala "
-        "<b>1 token adicional</b> en tus ventanas de 10 horas, hasta un máximo de 10.\n\n"
+        f"Cada amistad que se una a los dos canales y confirme su acceso te regala <b>{REFERRAL_TOKENS_PER_REFERRAL} tokens</b>, "
+        f"hasta un máximo de {MAX_REFERRAL_COUNT} referidos recompensados.\n\n"
         f"🔗 <b>Tu enlace personal</b>\n<code>{escape(link)}</code>\n\n"
         "Usa el botón <b>Invitar</b> para compartirlo desde Telegram."
     )
@@ -1394,8 +1464,8 @@ async def _chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         _, wait_seconds = _quota_status(user.id)
         hours, minutes = divmod(int(wait_seconds // 60), 60)
         await message.reply_text(
-            f"🌙 Ya usaste tus {_question_limit(user.id)} tokens de esta ventana. "
-            f"Tu próximo token se libera en aproximadamente {hours} h {minutes} min."
+            f"🌙 No te quedan al menos 5 tokens para enviar otro mensaje. "
+            f"Tu próxima respuesta estará disponible en aproximadamente {hours} h {minutes} min."
         )
         return
     chat_id = update.effective_chat.id
@@ -1404,37 +1474,31 @@ async def _chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     history[:] = history[-MAX_STORED_MESSAGES:]
     typing_task = asyncio.create_task(_keep_typing(context.bot, chat_id))
     progress_message = None
-    preview_queue: asyncio.Queue = asyncio.Queue()
-    preview_task = None
-    loop = asyncio.get_running_loop()
-
-    def enqueue_delta(chunk: str) -> None:
-        if chunk:
-            loop.call_soon_threadsafe(preview_queue.put_nowait, chunk)
-
     try:
         progress_message = await message.reply_text("🧠 La IA está trabajando en tu respuesta…")
-        preview_task = asyncio.create_task(_stream_answer_preview(progress_message, preview_queue))
         payload, status = await asyncio.to_thread(
             dispatch_telegram_ai_chat, user.id, _bounded_history(history), bypass_quota=is_admin,
             question_limit=_question_limit(user.id),
             persona=str(_USERS.get(user.id, {}).get("persona", "normal")),
             temperature_profile=str(_USERS.get(user.id, {}).get("temperature", "balanced")),
             response_style=str(_USERS.get(user.id, {}).get("response_style", "brief")),
-            on_delta=enqueue_delta,
         )
         if status != 200 or not payload.get("ok"):
             error_code = str(payload.get("error", "ai_unavailable"))
             if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", error_code):
                 error_code = "ai_unavailable"
-            raise RuntimeError(f"{error_code}:{status}")
+            if error_code == "ai_invalid_response":
+                payload, status = await asyncio.to_thread(
+                    dispatch_telegram_ai_chat, user.id, [{"role": "user", "content": prompt}],
+                    bypass_quota=is_admin, question_limit=_question_limit(user.id),
+                    persona=str(_USERS.get(user.id, {}).get("persona", "normal")),
+                    temperature_profile=str(_USERS.get(user.id, {}).get("temperature", "balanced")),
+                    response_style=str(_USERS.get(user.id, {}).get("response_style", "brief")),
+                )
+            if status != 200 or not payload.get("ok"):
+                raise RuntimeError(f"{error_code}:{status}")
         answer = str(payload["reply"]).strip()
     except Exception as exc:
-        if preview_task is not None:
-            await asyncio.sleep(0)
-            preview_queue.put_nowait(None)
-            await preview_task
-            preview_task = None
         log.warning("Fallo en IA del segundo bot (%s)", type(exc).__name__)
         _record_error(exc)
         if not is_admin:
@@ -1448,10 +1512,6 @@ async def _chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             await message.reply_text(error_text)
         return
     finally:
-        if preview_task is not None:
-            await asyncio.sleep(0)
-            preview_queue.put_nowait(None)
-            await preview_task
         typing_task.cancel()
         try:
             await typing_task
@@ -1463,11 +1523,14 @@ async def _chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         _save_state_locked()
     response_text = _format_answer_for_telegram(answer[:3900])
     if not is_admin:
-        _commit_question(user.id)
+        tokens_used = payload.get("tokens_used", 5)
+        if not isinstance(tokens_used, int) or tokens_used != 5:
+            tokens_used = 5
+        _commit_question(user.id, tokens_used)
         remaining, _ = _quota_status(user.id)
         response_text += (
-            f"\n\n<i>🎟️ Te quedan {remaining}/{_question_limit(user.id)} tokens. "
-            f"Al agotar los {QUESTION_LIMIT} tokens iniciales, tendrás {RENEWAL_QUESTION_LIMIT} tokens por cada ventana de 10 h.</i>"
+            f"\n\n<i>🎟️ Te quedan {remaining} tokens. "
+            f"Cada mensaje consume 5 tokens; el límite se renueva cada 24 horas.</i>"
         )
     await progress_message.edit_text(
         response_text,

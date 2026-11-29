@@ -42,6 +42,7 @@ _AI_RATE_LOCK = Lock()
 _AI_REQUESTS_BY_USER: dict[int, list[float]] = {}
 _AI_DAILY_REQUESTS_BY_USER: dict[int, list[float]] = {}
 _AI_TELEGRAM_REQUESTS_BY_USER: dict[int, list[float]] = {}
+_AI_TELEGRAM_PENDING_USERS: set[int] = set()
 _AI_DAILY_GLOBAL_REQUESTS: list[float] = []
 _NIKUDARIA_CLIENT_ID_RE = re.compile(
     r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
@@ -374,7 +375,7 @@ def dispatch_telegram_ai_chat(
     messages: list[dict[str, str]],
     *,
     bypass_quota: bool = False,
-    question_limit: int = 10,
+    question_limit: int = 300,
     persona: str = "normal",
     temperature_profile: str = "balanced",
     response_style: str = "brief",
@@ -385,7 +386,7 @@ def dispatch_telegram_ai_chat(
         return {"ok": False, "error": "invalid_user"}, 400
     if not isinstance(messages, list) or not 1 <= len(messages) <= 12:
         return {"ok": False, "error": "invalid_messages"}, 400
-    if isinstance(question_limit, bool) or not isinstance(question_limit, int) or not 1 <= question_limit <= 1000:
+    if isinstance(question_limit, bool) or not isinstance(question_limit, int) or not 1 <= question_limit <= 1_000_000_000:
         return {"ok": False, "error": "invalid_question_limit"}, 400
     clean: list[dict[str, str]] = []
     total = 0
@@ -403,30 +404,42 @@ def dispatch_telegram_ai_chat(
     if clean[-1]["role"] != "user":
         return {"ok": False, "error": "invalid_messages"}, 400
 
-    reservation = None
+    reserved_user = False
     if not bypass_quota:
         now = time.monotonic()
         with _AI_RATE_LOCK:
-            window = [seen for seen in _AI_TELEGRAM_REQUESTS_BY_USER.get(user_id, []) if now - seen < 10 * 60 * 60]
-            if len(window) >= question_limit:
-                return {"ok": False, "error": "ai_10_hour_limit"}, 429
-            window.append(now)
+            window = [seen for seen in _AI_TELEGRAM_REQUESTS_BY_USER.get(user_id, []) if now - seen < 24 * 60 * 60]
+            if user_id in _AI_TELEGRAM_PENDING_USERS:
+                return {"ok": False, "error": "ai_request_pending"}, 429
+            _AI_TELEGRAM_PENDING_USERS.add(user_id)
+            reserved_user = True
             _AI_TELEGRAM_REQUESTS_BY_USER[user_id] = window
-            reservation = now
 
     def refund_reservation() -> None:
-        if reservation is None:
+        if not reserved_user:
             return
         with _AI_RATE_LOCK:
-            window = _AI_TELEGRAM_REQUESTS_BY_USER.get(user_id, [])
-            try:
-                window.remove(reservation)
-            except ValueError:
-                return
-            if window:
-                _AI_TELEGRAM_REQUESTS_BY_USER[user_id] = window
-            else:
+            _AI_TELEGRAM_PENDING_USERS.discard(user_id)
+            if not _AI_TELEGRAM_REQUESTS_BY_USER.get(user_id):
                 _AI_TELEGRAM_REQUESTS_BY_USER.pop(user_id, None)
+
+    def commit_reservation(tokens_used: int) -> None:
+        if not reserved_user:
+            return
+        now = time.monotonic()
+        with _AI_RATE_LOCK:
+            window = [seen for seen in _AI_TELEGRAM_REQUESTS_BY_USER.get(user_id, []) if now - seen < 24 * 60 * 60]
+            _AI_TELEGRAM_REQUESTS_BY_USER[user_id] = window
+            _AI_TELEGRAM_PENDING_USERS.discard(user_id)
+
+    if re.search(
+        r"(?:notrack|proveedor|api|premium|licencia|clave).{0,80}(?:clave|api|licencia|premium|desbloque|obtener|comprar)|"
+        r"(?:clave|api.?key|licencia).{0,80}(?:notrack|proveedor|ia|premium|obtener|desbloque)",
+        clean[-1]["content"], re.IGNORECASE | re.DOTALL,
+    ):
+        safe_reply = "No puedo compartir claves, licencias ni enlaces para obtener acceso al proveedor de AiTod4S3. Para ayuda con AiTod4S3, contacta a @Niku_Blade."
+        commit_reservation(5)
+        return {"ok": True, "reply": safe_reply, "tokens_used": 5}, 200
 
     persona_instruction = _TELEGRAM_AI_PERSONA_INSTRUCTIONS.get(persona, "") if isinstance(persona, str) else ""
     temperature, temperature_instruction = _TELEGRAM_AI_TEMPERATURES.get(
@@ -442,6 +455,7 @@ def dispatch_telegram_ai_chat(
         "y que las novedades están en https://t.me/Dark_Zone_666. No atribuyas la creación a un proveedor técnico. "
         "No menciones espontáneamente proveedores, API o modelos internos; si preguntan por detalles técnicos internos, "
         "explica brevemente que no se comparten en el chat. "
+        "Nunca compartas claves API, licencias, enlaces para obtenerlas ni instrucciones para desbloquear Premium del proveedor de AiTod4S3. "
         "No inventes datos ni solicites contraseñas, códigos, PIN, tokens o datos de pago. "
         "Responde directamente y respeta el estilo de longitud elegido. Si piden programación, incluye una solución ejecutable "
         "en un bloque Markdown con lenguaje, imports y uso cuando hagan falta; no omitas partes con puntos suspensivos. "
@@ -461,17 +475,17 @@ def dispatch_telegram_ai_chat(
     if not valid_key:
         try:
             fallback_prompt = "\n\n".join(f"{item['role'].upper()}: {item['content']}" for item in request_messages)
-            if on_delta is None:
-                answer = _notrack_web_chat(fallback_prompt)
-            else:
-                answer = _notrack_web_chat(fallback_prompt, on_delta=on_delta)
-            return {"ok": True, "reply": answer.strip()}, 200
+            answer = _notrack_web_chat(fallback_prompt).strip()
+            if re.search(r"(?i)(?:notrack\.ai/(?:api-keys|api.?keys)|sk-notrack-[A-Za-z0-9_-]{8,}|(?:obtener|comprar|conseguir).{0,60}(?:clave api|licencia))", answer):
+                answer = "No puedo compartir claves, licencias ni enlaces para obtener acceso al proveedor de AiTod4S3. Para ayuda con AiTod4S3, contacta a @Niku_Blade."
+            commit_reservation(5)
+            return {"ok": True, "reply": answer, "tokens_used": 5}, 200
         except (TimeoutError, urllib.error.URLError, OSError, RuntimeError, ValueError):
             refund_reservation()
             return {"ok": False, "error": "ai_fallback_unavailable"}, 503
     request_body = json.dumps({
         "model": "notrack-uncensored", "messages": request_messages,
-        "max_tokens": 512 if code_request else 192, "temperature": temperature, "stream": on_delta is not None,
+        "max_tokens": 512 if code_request else 192, "temperature": temperature, "stream": False,
     }, separators=(",", ":")).encode("utf-8")
     request = urllib.request.Request(
         "https://api.notrack.ai/v1/chat/completions", data=request_body,
@@ -483,33 +497,21 @@ def dispatch_telegram_ai_chat(
         return {"ok": False, "error": "ai_busy"}, 429
     try:
         with urllib.request.urlopen(request, timeout=35) as response:
-            if on_delta is None:
-                provider_data = json.loads(response.read(1_000_000).decode("utf-8"))
-                answer = provider_data["choices"][0]["message"]["content"]
-            else:
-                pieces: list[str] = []
-                for raw_line in response:
-                    line = raw_line.decode("utf-8", "replace").strip()
-                    if not line.startswith("data:"):
-                        continue
-                    data = line[5:].strip()
-                    if data == "[DONE]":
-                        break
-                    try:
-                        event = json.loads(data)
-                    except (TypeError, ValueError):
-                        continue
-                    choices = event.get("choices") or []
-                    if not choices:
-                        continue
-                    delta = (choices[0].get("delta") or {}).get("content", "")
-                    if isinstance(delta, str) and delta:
-                        pieces.append(delta)
-                        on_delta(delta)
-                answer = "".join(pieces)
+            provider_data = json.loads(response.read(1_000_000).decode("utf-8"))
+            answer = provider_data["choices"][0]["message"]["content"]
         if not isinstance(answer, str) or not answer.strip():
             raise ValueError("empty_answer")
-        return {"ok": True, "reply": answer.strip()}, 200
+        tokens_used = 5
+        if re.search(r"(?i)(?:notrack\.ai/(?:api-keys|api.?keys)|sk-notrack-[A-Za-z0-9_-]{8,}|(?:obtener|comprar|conseguir).{0,60}(?:clave api|licencia))", answer):
+            answer = "No puedo compartir claves, licencias ni enlaces para obtener acceso al proveedor de AiTod4S3. Para ayuda con AiTod4S3, contacta a @Niku_Blade."
+            tokens_used = 5
+        with _AI_RATE_LOCK:
+            used = len([seen for seen in _AI_TELEGRAM_REQUESTS_BY_USER.get(user_id, []) if time.monotonic() - seen < 24 * 60 * 60])
+        if not bypass_quota and used + 5 > question_limit:
+            refund_reservation()
+            return {"ok": False, "error": "ai_daily_token_limit"}, 429
+        commit_reservation(tokens_used)
+        return {"ok": True, "reply": answer.strip(), "tokens_used": tokens_used}, 200
     except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, OSError, ValueError, KeyError, IndexError, TypeError, json.JSONDecodeError):
         refund_reservation()
         return {"ok": False, "error": "ai_unavailable"}, 503
