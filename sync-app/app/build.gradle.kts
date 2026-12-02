@@ -19,7 +19,22 @@ android {
         applicationId = "com.tod4s3.sync"
         minSdk = 24
         targetSdk = 35
-        versionCode = 143
-        versionName = "1.5.98"
+        versionCode = 144
+        versionName = "1.5.99"
+    }
+
+    signingConfigs {
+        getByName("debug") {
+            storeFile = rootProject.file("../debug")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
+    buildTypes {
+        getByName("debug") {
+            signingConfig = signingConfigs.getByName("debug")
+        }
     }
 }

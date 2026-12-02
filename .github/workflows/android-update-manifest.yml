@@ -5,7 +5,6 @@ on:
     branches: [main]
     paths:
       - 'Tod4S3-Sync*.apk'
-      - '.github/workflows/android-update-manifest.yml'
 
 permissions:
   contents: write
@@ -13,9 +12,6 @@ permissions:
 jobs:
   manifest:
     runs-on: ubuntu-latest
-    env:
-      # Set this Actions variable before moving the app to a different repository.
-      ANDROID_UPDATE_MANIFEST_URL: ${{ vars.ANDROID_UPDATE_MANIFEST_URL }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -63,13 +59,13 @@ jobs:
           PY
           )
           digest="$(sha256sum "$selected" | awk '{print $1}')"
-          python3 - "$GITHUB_REPOSITORY" "$version_code" "$version_name" "$digest" "${ANDROID_UPDATE_MANIFEST_URL:-}" "$selected" <<'PY'
+          python3 - "$GITHUB_REPOSITORY" "$version_code" "$version_name" "$digest" "$selected" <<'PY'
           import json,sys
-          repository,code,name,digest,manifest_url,apk_file=sys.argv[1:]
+          repository,code,name,digest,apk_file=sys.argv[1:]
           manifest={
               "version_code":int(code),
               "version_name":name,
-              "manifest_url":manifest_url or "https://tod4s3pro-production.up.railway.app/android-update.json",
+              "manifest_url":"https://tod4s3pro5-production.up.railway.app/android-update.json",
               "apk_url":f"https://raw.githubusercontent.com/{repository}/main/{apk_file}",
               "sha256":digest,
           }

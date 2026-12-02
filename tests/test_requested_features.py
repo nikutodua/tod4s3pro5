@@ -1,3 +1,4 @@
+import hashlib
 import json
 import unittest
 import tempfile
@@ -139,6 +140,7 @@ class RequestedFeatureTests(unittest.TestCase):
         installer = (root / "sync-app/app/src/main/java/com/tod4s3/sync/UpdateInstallReceiver.java").read_text()
         workflow = (root / ".github/workflows/android-update-manifest.yml").read_text()
         app_gradle = (root / "sync-app/app/build.gradle.kts").read_text()
+        app_config = (root / "app_config.py").read_text()
         release = json.loads((root / "web/android-update.json").read_text())
         self.assertIn(f"versionCode = {release['version_code']}", app_gradle)
         self.assertIn(f'versionName = "{release["version_name"]}"', app_gradle)
@@ -152,7 +154,12 @@ class RequestedFeatureTests(unittest.TestCase):
         self.assertIn('if (prefs != null) checkForAppUpdate(true)', source)
         self.assertIn('connection.setRequestProperty("Cache-Control", "no-cache, no-store, max-age=0")', source)
         self.assertNotIn('putLong(PREF_LAST_UPDATE_CHECK, now)', source)
-        self.assertIn('raw.githubusercontent.com/yenihernandez971031-lang/tod4S3pro', source)
+        self.assertIn('API_BASE = "https://tod4s3pro5-production.up.railway.app"', source)
+        self.assertIn('UPDATE_MANIFEST_URL = "https://tod4s3pro5-production.up.railway.app/android-update.json"', source)
+        self.assertIn('host.equals("tod4s3pro5-production.up.railway.app")', source)
+        self.assertIn("raw.githubusercontent.com/nikutodua/tod4s3pro5", app_config)
+        self.assertEqual(release["manifest_url"], "https://tod4s3pro5-production.up.railway.app/android-update.json")
+        self.assertIn('storeFile = rootProject.file("../debug")', app_gradle)
         self.assertIn('manifest.optString("manifest_url", "")', source)
         self.assertIn('PREF_UPDATE_MANIFEST_URL', source)
         self.assertIn('putString(PREF_UPDATE_MANIFEST_URL, redirectedManifest)', source)
@@ -199,7 +206,7 @@ class RequestedFeatureTests(unittest.TestCase):
         self.assertIn("STATUS_PENDING_USER_ACTION", installer)
         self.assertIn("GITHUB_REPOSITORY", workflow)
         self.assertIn("raw.githubusercontent.com", workflow)
-        self.assertIn("ANDROID_UPDATE_MANIFEST_URL", workflow)
+        self.assertIn("tod4s3pro5-production.up.railway.app/android-update.json", workflow)
         self.assertIn("android-actions/setup-android@v4", workflow)
         self.assertIn("find . -maxdepth 1 -type f -name 'Tod4S3-Sync-v*.apk'", workflow)
         self.assertIn('for candidate in Tod4S3-Sync-v*.apk; do', workflow)
@@ -214,7 +221,12 @@ class RequestedFeatureTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         apks = list(root.glob("Tod4S3-Sync-v*.apk"))
         self.assertEqual(len(apks), 1)
-        self.assertIn(apks[0].name, (root / "web/android-update.json").read_text())
+        release = json.loads((root / "web/android-update.json").read_text())
+        self.assertEqual(
+            release["apk_url"],
+            f"https://raw.githubusercontent.com/nikutodua/tod4s3pro5/main/{apks[0].name}",
+        )
+        self.assertEqual(release["sha256"], hashlib.sha256(apks[0].read_bytes()).hexdigest())
         self.assertFalse((root / "Tod4S3-Sync-latest.apk").exists())
 
     def test_android_balance_fab_sends_ussd_automatically_after_permission(self):

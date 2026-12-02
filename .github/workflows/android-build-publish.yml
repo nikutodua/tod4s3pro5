@@ -20,37 +20,75 @@ jobs:
           java-version: '17'
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
 
       - name: Install Android build tools
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
 
-      - name: Build debug APK
+      - name: Build signed APK with the existing debug key
         working-directory: sync-app
         run: ./gradlew --no-daemon assembleDebug
 
-      - name: Replace old APK and stage the new version
+      - name: Verify signature, replace old APKs, and write update manifest
         shell: bash
         run: |
           set -euo pipefail
-          info="$("$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging sync-app/app/build/outputs/apk/debug/app-debug.apk | head -n 1)"
-          version_name="$(python3 -c 'import re,sys; m=re.search(r"versionName=\x27([^\x27]+)\x27",sys.argv[1]); print(m.group(1))' "$info")"
-          test -n "$version_name"
-          rm -f Tod4S3-Sync-v*.apk
-          cp sync-app/app/build/outputs/apk/debug/app-debug.apk "Tod4S3-Sync-v${version_name}.apk"
-          sha256sum "Tod4S3-Sync-v${version_name}.apk"
+          aapt="$ANDROID_HOME/build-tools/35.0.0/aapt"
+          apksigner="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          built_apk="sync-app/app/build/outputs/apk/debug/app-debug.apk"
+          info="$("$aapt" dump badging "$built_apk" | head -n 1)"
+          read -r version_code version_name < <(python3 - "$info" <<'PY'
+          import re,sys
+          line=sys.argv[1]
+          code=re.search(r"versionCode='(\d+)'", line)
+          name=re.search(r"versionName='([^']+)'", line)
+          if not code or not name:
+              raise SystemExit("Could not read APK version metadata")
+          print(code.group(1), name.group(1))
+          PY
+          )
+          apk_file="Tod4S3-Sync-v${version_name}-signed.apk"
+          cp "$built_apk" "$apk_file"
+          "$apksigner" verify --verbose "$apk_file"
 
-      - name: Commit and push APK
-        shell: bash
-        run: |
-          set -euo pipefail
+          expected_cert="$(keytool -list -v -keystore debug -storepass android -alias androiddebugkey 2>/dev/null | sed -n 's/.*SHA256: //p' | head -n 1 | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+          actual_cert="$("$apksigner" verify --print-certs "$apk_file" | sed -n 's/.*SHA-256 digest: //p' | head -n 1 | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+          if [[ -z "$expected_cert" || "$expected_cert" != "$actual_cert" ]]; then
+            echo "APK signing certificate does not match the repository debug key." >&2
+            exit 1
+          fi
+          digest="$(sha256sum "$apk_file" | awk '{print $1}')"
+
+          for candidate in ./*.apk; do
+            [[ -f "$candidate" ]] || continue
+            [[ "${candidate#./}" == "$apk_file" ]] && continue
+            package_name="$("$aapt" dump badging "$candidate" 2>/dev/null | sed -n "s/^package: name='\\([^']*\\)'.*/\\1/p" | head -n 1 || true)"
+            if [[ "$package_name" == "com.tod4s3.sync" ]]; then
+              rm -f -- "$candidate"
+            fi
+          done
+
+          python3 - "$GITHUB_REPOSITORY" "$version_code" "$version_name" "$digest" "$apk_file" <<'PY'
+          import json,sys
+          repository,code,name,digest,apk_file=sys.argv[1:]
+          manifest={
+              "version_code":int(code),
+              "version_name":name,
+              "manifest_url":"https://tod4s3pro5-production.up.railway.app/android-update.json",
+              "apk_url":f"https://raw.githubusercontent.com/{repository}/main/{apk_file}",
+              "sha256":digest,
+          }
+          with open("web/android-update.json","w",encoding="utf-8") as f:
+              json.dump(manifest,f,ensure_ascii=False,indent=2)
+              f.write("\n")
+          PY
+
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A -- 'Tod4S3-Sync-v*.apk'
-          git rm -f --ignore-unmatch 'Tod4S3-Sync-v1.5.45.apk'
+          git add -A -- '*.apk' web/android-update.json
           if git diff --cached --quiet; then
-            echo "APK is already current."
+            echo "APK and update manifest are already current."
           else
-            git commit -m "Publish Android APK v1.5.46"
+            git commit -m "Publish Tod4S3 Sync APK v${version_name}"
             git push
           fi

@@ -37,8 +37,8 @@ Para que el bot detecte texto normal sin que los usuarios lo mencionen, agrégal
 Necesitas Docker con Docker Compose y un token creado con [@BotFather](https://t.me/BotFather).
 
 ```bash
-git clone https://github.com/yenihernandez971031-lang/tod4S3pro.git
-cd tod4S3pro
+git clone https://github.com/nikutodua/tod4s3pro5.git
+cd tod4s3pro5
 cp .env.example .env
 ```
 
@@ -98,6 +98,6 @@ Con `MAX_FILE_SIZE_MIB=0` no hay un límite artificial de entrada. Esto no signi
 
 ## Despliegue en Railway
 
- Crea un servicio desde `https://github.com/yenihernandez971031-lang/tod4S3pro` en la rama `main`; Railway usa `Dockerfile` y `railway.json`. En **Variables**, configura `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BACKUP_CHAT_ID` y `BOT_DATA_DIR=/data`. Monta un Volume con ruta `/data`. Añade `TELEGRAM_API_ID` y `TELEGRAM_API_HASH` solo si el bot debe descargar reenvíos grandes de Telegram. Guarda los cambios y espera el redeploy.
+Crea el servicio desde `https://github.com/nikutodua/tod4s3pro5` en la rama `main`; el backend activo es `https://tod4s3pro5-production.up.railway.app/`. Railway usa `Dockerfile` y `railway.json`. En **Variables**, configura `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BACKUP_CHAT_ID` y `BOT_DATA_DIR=/data`. Monta un Volume con ruta `/data`. Añade `TELEGRAM_API_ID` y `TELEGRAM_API_HASH` solo si el bot debe descargar reenvíos grandes de Telegram. Guarda los cambios y espera el redeploy.
 
 Si aparece el aviso de directorio **NO PERSISTENTE**, el volumen no está montado en `/data` o `BOT_DATA_DIR` apunta a otra ruta; los datos locales podrían perderse al redesplegar.

@@ -107,8 +107,8 @@ import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
 
 public final class MainActivity extends ComponentActivity {
-    private static final String API_BASE = "https://tod4s3pro-production.up.railway.app";
-    private static final String UPDATE_MANIFEST_URL = "https://tod4s3pro-production.up.railway.app/android-update.json";
+    private static final String API_BASE = "https://tod4s3pro5-production.up.railway.app";
+    private static final String UPDATE_MANIFEST_URL = "https://tod4s3pro5-production.up.railway.app/android-update.json";
     private static final String LOG_TAG = "Tod4S3Sync";
     private static final String KEY_ALIAS = "tod4s3.sync.todus.credentials.v1";
     private static final String PREF_TODUS_PHONE = "todus_phone_enc";
@@ -809,7 +809,7 @@ public final class MainActivity extends ComponentActivity {
                     && (host.equals("raw.githubusercontent.com") || host.equals("github.com")
                     || host.equals("release-assets.githubusercontent.com")
                     || host.equals("objects.githubusercontent.com")
-                    || host.equals("tod4s3pro-production.up.railway.app"));
+                    || host.equals("tod4s3pro5-production.up.railway.app"));
         } catch (Exception e) {
             return false;
         }
