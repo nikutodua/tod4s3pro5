@@ -171,6 +171,22 @@ def _notrack_web_chat(
         return answer
 
 
+def _ai_chat_via_fallback(
+    request_messages: list[dict[str, str]],
+    on_delta: Callable[[str], None] | None = None,
+) -> tuple[dict, int]:
+    fallback_prompt = "\n\n".join(
+        f"{item['role'].upper()}: {item['content']}" for item in request_messages
+    )
+    try:
+        answer = _notrack_web_chat(fallback_prompt, on_delta=on_delta).strip()
+    except (TimeoutError, urllib.error.URLError, OSError, RuntimeError, ValueError):
+        return {"ok": False, "error": "ai_fallback_unavailable"}, 503
+    if not answer:
+        return {"ok": False, "error": "ai_fallback_unavailable"}, 503
+    return {"ok": True, "reply": answer}, 200
+
+
 def _compress_app_upload(source: Path, filename: str) -> tuple[Path, str]:
     """Comprime una subida móvil y devuelve un archivo individual, nunca un ZIP."""
     safe = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(filename or "archivo.bin").name).strip("._") or "archivo"
@@ -301,14 +317,7 @@ def _dispatch_ai_chat(
     )
     request_messages = [{"role": "system", "content": system_prompt}, *clean_messages]
     if not api_key_valid:
-        fallback_prompt = "\n\n".join(
-            f"{item['role'].upper()}: {item['content']}" for item in request_messages
-        )
-        try:
-            answer = _notrack_web_chat(fallback_prompt, on_delta=on_delta)
-        except (TimeoutError, urllib.error.URLError, OSError, RuntimeError, ValueError):
-            return {"ok": False, "error": "ai_fallback_unavailable"}, 503
-        return {"ok": True, "reply": answer}, 200
+        return _ai_chat_via_fallback(request_messages, on_delta)
 
     request_body = json.dumps({
         "model": "notrack-uncensored",
@@ -366,6 +375,8 @@ def _dispatch_ai_chat(
     except _AIClientStreamDisconnected:
         return {"ok": False, "error": "client_disconnected"}, 499
     except urllib.error.HTTPError as exc:
+        if not streamed_parts and (exc.code in {401, 403, 404, 408} or exc.code >= 500):
+            return _ai_chat_via_fallback(request_messages, on_delta)
         provider_error_type = ""
         try:
             error_payload = json.loads(exc.read(8192).decode("utf-8"))
@@ -385,13 +396,15 @@ def _dispatch_ai_chat(
         status = 429 if exc.code == 429 else 502 if exc.code < 500 else 503
         return {"ok": False, "error": provider_error}, status
     except (TimeoutError, urllib.error.URLError, OSError, ValueError, json.JSONDecodeError):
+        if not streamed_parts:
+            return _ai_chat_via_fallback(request_messages, on_delta)
         return {"ok": False, "error": "ai_unavailable"}, 502
     finally:
         _AI_GATEWAY_SEMAPHORE.release()
 
     answer = "".join(streamed_parts)
     if not answer.strip():
-        return {"ok": False, "error": "ai_invalid_response"}, 502
+        return _ai_chat_via_fallback(request_messages, on_delta)
     # Do not persist or log prompts, replies, provider response bodies, or the API key.
     return {"ok": True, "reply": answer.strip()}, 200
 

@@ -4854,8 +4854,11 @@ public final class MainActivity extends ComponentActivity {
         page.setBackground(themedBackground());
 
         FrameLayout header = new FrameLayout(this);
-        Button back = secondaryButton("");
-        setButtonIcon(back, R.drawable.ic_arrow_back, Color.WHITE);
+        ImageButton back = new ImageButton(this);
+        back.setImageResource(R.drawable.ic_arrow_back);
+        back.setColorFilter(Color.WHITE);
+        back.setScaleType(ImageView.ScaleType.CENTER);
+        back.setBackground(roundRect(Color.rgb(29, 31, 40), 15, Color.rgb(78, 82, 98)));
         back.setContentDescription("Volver");
         back.setPadding(0, 0, 0, 0);
         back.setOnClickListener(v -> {
@@ -6010,6 +6013,7 @@ public final class MainActivity extends ComponentActivity {
                                 });
                             }
                         } else if ("error".equals(type)) {
+                            received.setLength(0);
                             throw new IOException(event.optString("error", "ai_unavailable"));
                         } else if ("done".equals(type)) {
                             if (received.length() == 0) received.append(event.optString("reply", ""));
@@ -6050,7 +6054,7 @@ public final class MainActivity extends ComponentActivity {
                         }
                         setAiActivityState("Respuesta lista", false, false);
                     } else {
-                        if (assistantMessage.content.isEmpty()) assistantMessage.content = finalFailure.isEmpty()
+                        assistantMessage.content = finalFailure.isEmpty()
                                 ? "No se pudo obtener una respuesta." : finalFailure;
                         aiChatStatus.setText("EN LÍNEA");
                         aiChatStatus.setTextColor(Color.rgb(53, 224, 140));

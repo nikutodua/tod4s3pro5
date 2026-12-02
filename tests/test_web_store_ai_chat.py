@@ -190,6 +190,35 @@ def test_linked_user_receives_real_sse_deltas(monkeypatch):
         thread.join(timeout=2)
 
 
+def test_linked_user_receives_fallback_over_sse_when_primary_is_unavailable(monkeypatch):
+    _premium_identity(monkeypatch)
+    monkeypatch.setenv("IASINCENSURA", "sk-notrack-test-secret-not-for-production")
+
+    def provider_offline(request, timeout):
+        raise web_store.urllib.error.HTTPError(request.full_url, 503, "Unavailable", {}, None)
+
+    def fallback(prompt, *, on_delta=None):
+        if on_delta:
+            on_delta("Respuesta de ")
+            on_delta("respaldo")
+        return "Respuesta de respaldo"
+
+    monkeypatch.setattr(web_store.urllib.request, "urlopen", provider_offline)
+    monkeypatch.setattr(web_store, "_notrack_web_chat", fallback)
+    server, thread = _server()
+    try:
+        status, raw = _post(server, {"messages": [{"role": "user", "content": "Hola"}]},
+                            path="/api/app/ai/chat/stream")
+        assert status == 200
+        assert '"type":"delta"' in raw
+        assert "Respuesta de " in raw and "respaldo" in raw
+        assert '"type":"done"' in raw
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_unlinked_user_must_pair_before_ai_and_provider_is_not_called(monkeypatch):
     called = []
     monkeypatch.setattr(web_store.urllib.request, "urlopen", lambda *_a, **_k: called.append(True))
@@ -230,17 +259,45 @@ def test_ai_chat_rejects_wrong_provider_key_format(monkeypatch):
 def test_ai_chat_maps_provider_endpoint_error(monkeypatch):
     _premium_identity(monkeypatch)
     monkeypatch.setenv("IASINCENSURA", "sk-notrack-test-secret-not-for-production")
+    fallback_calls = []
 
     def not_found(request, timeout):
         raise web_store.urllib.error.HTTPError(request.full_url, 404, "Not Found", {}, None)
 
     monkeypatch.setattr(web_store.urllib.request, "urlopen", not_found)
+    monkeypatch.setattr(
+        web_store, "_notrack_web_chat",
+        lambda prompt, **_kwargs: fallback_calls.append(prompt) or "Respuesta del respaldo",
+    )
     payload, status = web_store._dispatch_ai_chat(
         "mobile-token", {"messages": [{"role": "user", "content": "Hola"}]},
     )
 
-    assert status == 502
-    assert payload == {"ok": False, "error": "ai_provider_endpoint"}
+    assert status == 200
+    assert payload == {"ok": True, "reply": "Respuesta del respaldo"}
+    assert len(fallback_calls) == 1 and "Hola" in fallback_calls[0]
+
+
+def test_ai_chat_provider_network_failure_uses_fallback(monkeypatch):
+    _premium_identity(monkeypatch)
+    monkeypatch.setenv("IASINCENSURA", "sk-notrack-test-secret-not-for-production")
+    monkeypatch.setattr(
+        web_store.urllib.request, "urlopen",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(web_store.urllib.error.URLError("offline")),
+    )
+    fallback_calls = []
+    monkeypatch.setattr(
+        web_store, "_notrack_web_chat",
+        lambda prompt, **_kwargs: fallback_calls.append(prompt) or "Respuesta de contingencia",
+    )
+
+    payload, status = web_store._dispatch_ai_chat(
+        "mobile-token", {"messages": [{"role": "user", "content": "Sigo aquí?"}]},
+    )
+
+    assert status == 200
+    assert payload == {"ok": True, "reply": "Respuesta de contingencia"}
+    assert len(fallback_calls) == 1 and "Sigo aquí?" in fallback_calls[0]
 
 
 def test_ai_chat_distinguishes_no_credit_and_key_daily_cap(monkeypatch):
