@@ -1,7 +1,7 @@
 {
-  "version_code": 148,
-  "version_name": "1.6.3",
+  "version_code": 149,
+  "version_name": "1.6.4",
   "manifest_url": "https://tod4s3pro5-production.up.railway.app/android-update.json",
-  "apk_url": "https://raw.githubusercontent.com/nikutodua/tod4s3pro5/main/Tod4S3-Sync-v1.6.3-signed.apk",
-  "sha256": "683c2a0035f139e73c5da248ae3cd7db8fe81010bb767a17451926c3e91eac9b"
+  "apk_url": "https://raw.githubusercontent.com/nikutodua/tod4s3pro5/main/Tod4S3-Sync-v1.6.4-signed.apk",
+  "sha256": "6187363ea5b0a5519a2916e8ba58f4888f01e2ea5a556d974db1c37544767154"
 }
