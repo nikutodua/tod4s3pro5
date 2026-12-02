@@ -3332,7 +3332,7 @@ def admin_panel_text() -> str:
         "Revisa primero el comprobante",
         "enviado por el usuario y luego",
         "asigna el plan desde estos botones.",
-        "Premium = descargas sin límite. AiTod4S3 independiente no requiere Premium.",
+        "Premium = descargas sin límite.",
         "",
         "Datos y saldo virtual:",
         "",
@@ -3355,12 +3355,10 @@ def admin_keyboard(user_id: int | None = None) -> InlineKeyboardMarkup:
         [btn("🧾 ᴘʀᴇᴍɪᴜᴍ", callback_data="admin:premium_menu"),
          btn("💰 ᴠᴇɴᴛᴀꜱ", callback_data="admin:sales")],
         [btn("👥 ᴜꜱᴜᴀʀɪᴏꜱ", callback_data="admin:menu:users"),
-         btn("☁️ ɴᴜʙᴇ", callback_data="admin:menu:storage")],
+         btn("🗂️ ʜɪꜱᴛᴏʀɪᴀʟ", callback_data="admin:menu:history")],
         [btn("📊 ʀᴇᴘᴏʀᴛᴇꜱ", callback_data="admin:menu:reports"),
          btn("🛡️ ᴍᴏᴅᴇʀᴀᴄɪóɴ", callback_data="admin:menu:moderation")],
         [btn("📢 ᴄᴏᴍᴜɴɪᴄᴀᴄɪóɴ", callback_data="admin:menu:comms")],
-        [btn("🤖 ᴀɪᴛᴏᴅ4s3", callback_data="admin:menu:ai")],
-        [btn("📲 ᴇɴᴠɪᴀʀᴍᴇ ᴀᴘᴋ", callback_data="admin:send_apk")],
     ]
     if user_id is not None and is_owner(user_id):
         rows.append([btn("👑 ɢᴇꜱᴛɪᴏɴᴀʀ ᴀᴅᴍɪɴꜱ", callback_data="admin:admins")])
@@ -3430,11 +3428,9 @@ def admin_section_keyboard(section: str) -> InlineKeyboardMarkup:
             [btn("👥 ᴜꜱᴜᴀʀɪᴏꜱ ʀᴇɢɪꜱᴛʀᴀᴅᴏꜱ", callback_data="admin:users:0")],
             [btn("📱 ᴜꜱᴜᴀʀɪᴏꜱ ʏ ʙᴀɴᴇᴏꜱ ᴅᴇ ʟᴀ ᴀᴘᴋ", callback_data="admin:appusers:0")],
         ],
-        "storage": [
+        "history": [
             [btn("🗂️ ʜɪꜱᴛᴏʀɪᴀʟ ᴅᴇ ᴜꜱᴜᴀʀɪᴏ", callback_data="admin:user_history")],
             [btn("🧹 ʟɪᴍᴘɪᴀʀ ᴍᴇɴꜱᴀᴊᴇꜱ ᴛᴏᴅᴜꜱ", callback_data="admin:todus_cleanup_confirm")],
-            [btn("☁️ ᴠᴀᴄɪᴀʀ ɴᴜʙᴇ ᴅᴇ ᴛᴏᴅᴏꜱ", callback_data="admin:cloud_all_confirm")],
-            [btn("🗑️ ᴠᴀᴄɪᴀʀ ɴᴜʙᴇ ᴅᴇ ᴜꜱᴜᴀʀɪᴏ", callback_data="admin:cloud_user")],
             [btn("🧹 ʙᴏʀʀᴀʀ ᴛᴏᴅᴏ ᴇʟ ʜɪꜱᴛᴏʀɪᴀʟ", callback_data="admin:all_history_confirm")],
         ],
         "reports": [
@@ -3452,14 +3448,8 @@ def admin_section_keyboard(section: str) -> InlineKeyboardMarkup:
             [btn("🗑️ Eliminar anuncios APK", callback_data="admin:apk_delete:list")],
             [btn("📖 ᴛᴜᴛᴏʀɪᴀʟ ᴅᴇ ᴜꜱᴏ", callback_data="admin:tutorial")],
         ],
-        "ai": [
-            [btn("📝 Solicitudes pendientes", callback_data="admin:ai:pending")],
-            [btn("➕ Crear cuenta AiTod4S3", callback_data="admin:ai:create")],
-            [btn("🚫 Desactivar cuenta", callback_data="admin:ai:deactivate")],
-            [btn("📱 Liberar dispositivo", callback_data="admin:ai:release")],
-        ],
     }
-    rows = sections.get(section, [])
+    rows = [row[:] for row in sections.get(section, [])]
     rows.append([btn("⬅️ ᴠᴏʟᴠᴇʀ ᴀʟ ᴘᴀɴᴇʟ", callback_data="admin:back")])
     return InlineKeyboardMarkup(rows)
 
@@ -6014,8 +6004,23 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             await query.message.reply_text(blocked_user_text())
         return
     register_user(user)
+    retired_admin_action = (
+        query.data == "admin:menu:ai"
+        or query.data == "admin:send_apk"
+        or query.data in {"admin:cloud_user", "admin:cloud_all_confirm", "admin:cloud_all_yes"}
+        or query.data.startswith("admin:ai:")
+    )
+    if retired_admin_action:
+        if not is_admin(user.id):
+            await query.answer(sc("Acción solo para administradores"), show_alert=True)
+            return
+        state = context.user_data.get("admin_state")
+        if isinstance(state, dict) and str(state.get("step", "")).startswith(("ai_", "apk_", "admin_cloud_")):
+            context.user_data.pop("admin_state", None)
+        await query.answer(sc("Esta opción ya no está disponible en el panel"), show_alert=True)
+        return
     if query.data.startswith("admin:apk_delete:"):
-        if not is_owner(user.id) or not update.effective_chat or update.effective_chat.type != "private":
+        if not is_admin(user.id) or not update.effective_chat or update.effective_chat.type != "private":
             await query.answer(sc("Acción solo para el administrador"), show_alert=True)
             return
         action = query.data.rsplit(":", 1)[-1]
@@ -6729,12 +6734,14 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
 
         if query.data.startswith("admin:menu:"):
             section = query.data.split(":", 2)[2]
+            if section == "storage":
+                section = "history"
             pending_admin_state = context.user_data.get("admin_state")
             if isinstance(pending_admin_state, dict) and str(pending_admin_state.get("step", "")).startswith("ai_"):
                 context.user_data.pop("admin_state", None)
             section_titles = {
                 "users": ("👥 ɢᴇꜱᴛɪóɴ ᴅᴇ ᴜꜱᴜᴀʀɪᴏꜱ", "Planes, saldo, usuarios y consultas."),
-                "storage": ("☁️ ɴᴜʙᴇ ᴇ ʜɪꜱᴛᴏʀɪᴀʟ", "Archivos en nube, historial y limpieza."),
+                "history": ("🗂️ ʜɪꜱᴛᴏʀɪᴀʟ ʏ ᴛᴏᴅᴜꜱ", "Historial de usuarios y limpieza de mensajes ToDus."),
                 "reports": ("📊 ᴇꜱᴛᴀᴅíꜱᴛɪᴄᴀꜱ ʏ ʀᴇᴘᴏʀᴛᴇꜱ", "Uso, ranking y auditoría de planes."),
                 "moderation": ("🛡️ ᴍᴏᴅᴇʀᴀᴄɪóɴ", "Bloqueo y desbloqueo de usuarios."),
                 "comms": ("📢 ᴄᴏᴍᴜɴɪᴄᴀᴄɪóɴ ʏ ᴀʏᴜᴅᴀ", "Difusión y tutorial de administración."),
@@ -6830,7 +6837,6 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                     "Después selecciona la oferta",
                     "y escribe el ID del usuario.",
                     "Todas incluyen descargas sin límite.",
-                    "También AiTod4S3 de texto en la APK.",
                 ]),
                 reply_markup=admin_premium_keyboard(),
             )

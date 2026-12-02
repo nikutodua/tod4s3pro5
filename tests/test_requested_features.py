@@ -15,6 +15,7 @@ from bot import (
     btn,
     button_callback,
     admin_keyboard,
+    admin_panel_text,
     admin_section_keyboard,
     blocked_user_text,
     channel_download_keyboard,
@@ -871,13 +872,20 @@ class RequestedFeatureTests(unittest.TestCase):
         self.assertIn("admin:open", [button.callback_data for button in buttons])
         self.assertTrue(any("PANEL DE CREADOR" in button.text for button in buttons))
 
-    def test_admin_panel_has_cloud_cleanup_and_access_controls(self):
+    def test_admin_panel_hides_ai_apk_delivery_and_cloud_controls(self):
         panel_callbacks = [button.callback_data for row in admin_keyboard().inline_keyboard for button in row]
-        self.assertIn("admin:menu:storage", panel_callbacks)
+        panel_labels = [button.text.lower() for row in admin_keyboard().inline_keyboard for button in row]
+        self.assertIn("admin:menu:history", panel_callbacks)
         self.assertIn("admin:menu:moderation", panel_callbacks)
-        storage_callbacks = [
+        self.assertNotIn("admin:menu:storage", panel_callbacks)
+        self.assertNotIn("admin:menu:ai", panel_callbacks)
+        self.assertNotIn("admin:send_apk", panel_callbacks)
+        self.assertFalse(any("aitod4s3" in label or "nube" in label or "apk" in label for label in panel_labels))
+        self.assertNotIn("AiTod4S3", admin_panel_text())
+
+        history_callbacks = [
             button.callback_data
-            for row in admin_section_keyboard("storage").inline_keyboard
+            for row in admin_section_keyboard("history").inline_keyboard
             for button in row
         ]
         moderation_callbacks = [
@@ -885,10 +893,16 @@ class RequestedFeatureTests(unittest.TestCase):
             for row in admin_section_keyboard("moderation").inline_keyboard
             for button in row
         ]
-        self.assertIn("admin:cloud_all_confirm", storage_callbacks)
-        self.assertIn("admin:cloud_user", storage_callbacks)
+        self.assertIn("admin:user_history", history_callbacks)
+        self.assertIn("admin:todus_cleanup_confirm", history_callbacks)
+        self.assertFalse(any("cloud" in (callback or "") for callback in history_callbacks))
         self.assertIn("admin:block", moderation_callbacks)
         self.assertIn("admin:unblock", moderation_callbacks)
+
+    def test_apk_announcement_creation_and_deletion_remain_available_to_admins(self):
+        admin_callbacks = [button.callback_data for button in all_buttons(admin_section_keyboard("comms"))]
+        self.assertIn("admin:apk_announcement:start", admin_callbacks)
+        self.assertIn("admin:apk_delete:list", admin_callbacks)
 
     def test_premium_compressor_is_inside_tools_menu_not_duplicated_on_home(self):
         premium_callbacks = [
