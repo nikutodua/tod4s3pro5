@@ -116,7 +116,7 @@ def _notrack_web_chat(
     *,
     on_delta: Callable[[str], None] | None = None,
 ) -> str:
-    """Usa el chat web anónimo de NoTrack como respaldo sin exponer una clave API."""
+    """Usa el chat web anónimo de NoTrack con cookie de sesión, sin clave API de Railway."""
     with _NOTRACK_WEB_LOCK:
         cookie = _notrack_web_session_cookie()
         request_body = json.dumps({
@@ -171,19 +171,19 @@ def _notrack_web_chat(
         return answer
 
 
-def _ai_chat_via_fallback(
+def _ai_chat_via_notrack(
     request_messages: list[dict[str, str]],
     on_delta: Callable[[str], None] | None = None,
 ) -> tuple[dict, int]:
-    fallback_prompt = "\n\n".join(
+    notrack_prompt = "\n\n".join(
         f"{item['role'].upper()}: {item['content']}" for item in request_messages
     )
     try:
-        answer = _notrack_web_chat(fallback_prompt, on_delta=on_delta).strip()
+        answer = _notrack_web_chat(notrack_prompt, on_delta=on_delta).strip()
     except (TimeoutError, urllib.error.URLError, OSError, RuntimeError, ValueError):
-        return {"ok": False, "error": "ai_fallback_unavailable"}, 503
+        return {"ok": False, "error": "ai_notrack_unavailable"}, 503
     if not answer:
-        return {"ok": False, "error": "ai_fallback_unavailable"}, 503
+        return {"ok": False, "error": "ai_notrack_unavailable"}, 503
     return {"ok": True, "reply": answer}, 200
 
 
@@ -235,10 +235,6 @@ def _dispatch_ai_chat(
     if error:
         return error, status
     user_id = int(identity["user_id"])
-
-    api_key = os.getenv("IASINCENSURA", "").strip()
-    api_key_valid = (api_key.startswith("sk-notrack-") and len(api_key) >= 24
-                     and not any(char.isspace() for char in api_key))
 
     mode = str(body.get("mode", "fast") or "fast").strip().lower()
     deep_thinking = bool(body.get("deep_thinking")) or mode in {"deep", "think", "thinking"}
@@ -316,97 +312,7 @@ def _dispatch_ai_chat(
         + ("Si hay fuentes web disponibles, cita enlaces. " if web_search else "")
     )
     request_messages = [{"role": "system", "content": system_prompt}, *clean_messages]
-    if not api_key_valid:
-        return _ai_chat_via_fallback(request_messages, on_delta)
-
-    request_body = json.dumps({
-        "model": "notrack-uncensored",
-        "messages": request_messages,
-        "max_tokens": 512 if deep_thinking else 320,
-        "temperature": 0.5 if deep_thinking else 0.4,
-        "stream": True,
-    }, separators=(",", ":")).encode("utf-8")
-    outgoing = urllib.request.Request(
-        "https://api.notrack.ai/v1/chat/completions",
-        data=request_body,
-        headers={
-            "Authorization": f"Bearer {api_key}",
-            "Content-Type": "application/json",
-            "Accept": "text/event-stream",
-        },
-        method="POST",
-    )
-    if not _AI_GATEWAY_SEMAPHORE.acquire(blocking=False):
-        return {"ok": False, "error": "ai_busy"}, 429
-    try:
-        streamed_parts: list[str] = []
-        streamed_bytes = 0
-        with urllib.request.urlopen(outgoing, timeout=60 if deep_thinking else 35) as response:
-            for raw_line in response:
-                streamed_bytes += len(raw_line)
-                if streamed_bytes > 1_000_000:
-                    raise ValueError("stream_response_too_large")
-                line = raw_line.decode("utf-8", "replace").strip()
-                if not line.startswith("data:"):
-                    continue
-                event_data = line[5:].strip()
-                if event_data == "[DONE]":
-                    break
-                if not event_data:
-                    continue
-                event = json.loads(event_data)
-                if not isinstance(event, dict):
-                    raise ValueError("invalid_stream_event")
-                if event.get("error"):
-                    raise ValueError("provider_stream_error")
-                choices = event.get("choices")
-                if not isinstance(choices, list) or not choices:
-                    continue
-                choice = choices[0]
-                delta = choice.get("delta", {}) if isinstance(choice, dict) else {}
-                fragment = delta.get("content") if isinstance(delta, dict) else None
-                if fragment is None:
-                    continue
-                if not isinstance(fragment, str):
-                    raise ValueError("invalid_stream_fragment")
-                streamed_parts.append(fragment)
-                if on_delta is not None:
-                    on_delta(fragment)
-    except _AIClientStreamDisconnected:
-        return {"ok": False, "error": "client_disconnected"}, 499
-    except urllib.error.HTTPError as exc:
-        if not streamed_parts and (exc.code in {401, 403, 404, 408} or exc.code >= 500):
-            return _ai_chat_via_fallback(request_messages, on_delta)
-        provider_error_type = ""
-        try:
-            error_payload = json.loads(exc.read(8192).decode("utf-8"))
-            nested_error = error_payload.get("error", {}) if isinstance(error_payload, dict) else {}
-            if isinstance(nested_error, dict):
-                provider_error_type = str(nested_error.get("type", ""))[:64]
-        except (UnicodeDecodeError, ValueError, OSError):
-            pass
-        provider_error = {
-            401: "ai_provider_auth", 429: "ai_busy", 404: "ai_provider_endpoint",
-            400: "ai_provider_request", 403: "ai_provider_access", 503: "ai_unavailable",
-        }.get(exc.code, "ai_provider_error" if exc.code < 500 else "ai_unavailable")
-        if exc.code == 402:
-            provider_error = {
-                "no_credit": "ai_credits_exhausted", "key_daily_cap": "ai_provider_daily_cap",
-            }.get(provider_error_type, "ai_payment_required")
-        status = 429 if exc.code == 429 else 502 if exc.code < 500 else 503
-        return {"ok": False, "error": provider_error}, status
-    except (TimeoutError, urllib.error.URLError, OSError, ValueError, json.JSONDecodeError):
-        if not streamed_parts:
-            return _ai_chat_via_fallback(request_messages, on_delta)
-        return {"ok": False, "error": "ai_unavailable"}, 502
-    finally:
-        _AI_GATEWAY_SEMAPHORE.release()
-
-    answer = "".join(streamed_parts)
-    if not answer.strip():
-        return _ai_chat_via_fallback(request_messages, on_delta)
-    # Do not persist or log prompts, replies, provider response bodies, or the API key.
-    return {"ok": True, "reply": answer.strip()}, 200
+    return _ai_chat_via_notrack(request_messages, on_delta)
 
 
 def dispatch_telegram_ai_chat(
@@ -1369,7 +1275,7 @@ class StoreHandler(SimpleHTTPRequestHandler):
             self.wfile.write(body)
             return
         if path in {"/health", "/healthz"}:
-            body = b'{"ok":true,"service":"toduss3store","ai_fallback":"web-v1"}'
+            body = b'{"ok":true,"service":"toduss3store","ai_provider":"notrack-web"}'
             self.send_response(200)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Cache-Control", "no-store")

@@ -6026,7 +6026,7 @@ public final class MainActivity extends ComponentActivity {
                 if (raw.contains("ai_rate_limited") || raw.contains("ai_busy")) failure = "Hay muchas consultas en este momento. Espera un poco y vuelve a intentarlo.";
                 else if (raw.contains("ai_credits_exhausted") || raw.contains("ai_payment_required")) failure = "El servicio de IA está temporalmente sin saldo. Inténtalo más tarde.";
                 else if (raw.contains("ai_provider_daily_cap")) failure = "El servicio de IA alcanzó su límite diario. Inténtalo más tarde.";
-                else if (raw.contains("ai_fallback_unavailable")) failure = "El respaldo de AiTod4S3 no responde ahora. Inténtalo más tarde.";
+                else if (raw.contains("ai_notrack_unavailable") || raw.contains("ai_fallback_unavailable")) failure = "El chat NoTrack de AiTod4S3 no responde ahora. Inténtalo más tarde.";
                 else if (raw.contains("ai_unavailable") || raw.contains("ai_invalid_response") || raw.contains("HTTP 502") || raw.contains("HTTP 503")) failure = "El servicio de IA no responde ahora. Espera un momento y vuelve a intentarlo.";
                 else if (raw.contains("HTTP 401")) failure = "La sesión venció. Vuelve a vincular la aplicación desde el bot.";
                 else if (e instanceof java.net.SocketTimeoutException) failure = "La conexión tardó demasiado. Comprueba Internet e inténtalo otra vez.";
