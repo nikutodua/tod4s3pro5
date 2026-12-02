@@ -89,6 +89,8 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.io.ByteArrayOutputStream;
 import java.net.HttpURLConnection;
@@ -266,8 +268,17 @@ public final class MainActivity extends ComponentActivity {
     private volatile boolean unbannedScreenVisible;
     private volatile int appAccessGeneration;
     private boolean showingAiChat;
+    private boolean showingLaunchSelector;
+    private boolean pendingAiAfterPairing;
     private boolean homeTabPageVisible;
     private boolean aiChatRequestInFlight;
+    private volatile int aiRequestGeneration;
+    private volatile HttpURLConnection aiStreamConnection;
+    private AiChatMessage aiStreamingAssistantMessage;
+    private TextView aiStreamingReplyBody;
+    private TextView aiThinkingTimerText;
+    private final ArrayList<AiThinkingStepUi> aiThinkingStepUis = new ArrayList<>();
+    private int aiThinkingVisibleSteps;
     private ScrollView aiConversationScroll;
     private LinearLayout aiConversationBox;
     private EditText aiComposer;
@@ -322,6 +333,7 @@ public final class MainActivity extends ComponentActivity {
     private long lastUpdateProgressAnimationAt;
     private File downloadedUpdateFile;
     private boolean aiChatHistoryLoaded;
+    private String loadedAiHistoryKey = "";
     private final ArrayList<AiChatMessage> aiChatMessages = new ArrayList<>();
     private TextView appLogOutput;
     private volatile int appLogGeneration;
@@ -1450,6 +1462,7 @@ public final class MainActivity extends ComponentActivity {
                 if (launchSplashOverlay == overlay) launchSplashOverlay = null;
                 dismissLaunchSplashRunnable = null;
                 showPendingSplashUpdate();
+                showLaunchSelector(true);
             }).start();
         };
         handler.postDelayed(dismissLaunchSplashRunnable, 5_180L);
@@ -1475,6 +1488,146 @@ public final class MainActivity extends ComponentActivity {
         pendingSplashUpdateApkUrl = "";
         pendingSplashUpdateSha256 = "";
         offerAppUpdate(versionCode, versionName, apkUrl, sha256);
+    }
+
+    private void showLaunchSelector(boolean animated) {
+        if (appRoot == null || localUpdateBlocked || appBanned) return;
+        showingLaunchSelector = true;
+        showingAiChat = false;
+        viewingDashboard = false;
+        homeTabPageVisible = false;
+        LinearLayout page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.setGravity(Gravity.CENTER_HORIZONTAL);
+        page.setPadding(dp(22), dp(26), dp(22), dp(20));
+        page.setMinimumHeight(getResources().getDisplayMetrics().heightPixels - dp(70));
+        page.setBackground(themedBackground());
+        FrameLayout logoShell = new FrameLayout(this);
+        logoShell.setBackground(gradientRect(new int[]{Color.rgb(29, 45, 62), Color.rgb(19, 27, 42)}, 27, Color.rgb(70, 94, 119)));
+        logoShell.setElevation(dp(10));
+        ImageView logo = new ImageView(this);
+        logo.setImageResource(R.drawable.ic_launch_logo);
+        logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        logoShell.addView(logo, new FrameLayout.LayoutParams(dp(56), dp(56), Gravity.CENTER));
+        page.addView(logoShell, new LinearLayout.LayoutParams(dp(88), dp(88)));
+        TextView title = text("Elige tu experiencia", 25, true);
+        title.setGravity(Gravity.CENTER);
+        page.addView(title, margin(0, 20, 0, 5));
+        TextView subtitle = bodyText("¿Qué quieres abrir hoy?");
+        subtitle.setGravity(Gravity.CENTER);
+        page.addView(subtitle, margin(0, 0, 0, 26));
+        page.addView(buildLaunchChoice("AiTod4S3", "Para usuarios vinculados · no requiere Premium",
+                "RECOMENDADO", Color.rgb(41, 190, 171), R.drawable.ic_ai_sparkle,
+                this::openAiFromSelector),
+                new LinearLayout.LayoutParams(-1, dp(138)));
+        page.addView(buildLaunchChoice("Tod4S3 Sync", "Sincroniza y administra tus archivos ToDus",
+                "", Color.rgb(153, 115, 255), R.drawable.ic_sync,
+                this::enterSyncFromSelector), margin(0, 18, 0, 0));
+        View spacer = new View(this);
+        page.addView(spacer, new LinearLayout.LayoutParams(1, 0, 1f));
+        LinearLayout dock = new LinearLayout(this);
+        dock.setGravity(Gravity.CENTER);
+        dock.setPadding(dp(8), dp(7), dp(8), dp(7));
+        dock.setBackground(roundRect(isDarkTheme() ? Color.rgb(22, 27, 40) : Color.rgb(247, 249, 252), 24, borderColor()));
+        addLaunchDockItem(dock, "Inicio", R.drawable.ic_launch_logo, true, () -> showLaunchSelector(true));
+        addLaunchDockItem(dock, "IA", R.drawable.ic_ai_sparkle, false,
+                this::openAiFromSelector);
+        addLaunchDockItem(dock, "Sync", R.drawable.ic_sync, false, this::enterSyncFromSelector);
+        page.addView(dock, new LinearLayout.LayoutParams(-1, dp(62)));
+        showPage(page, animated);
+    }
+
+    private LinearLayout buildLaunchChoice(String name, String detail, String badge, int tint,
+                                          int iconResource, Runnable action) {
+        LinearLayout card = new LinearLayout(this);
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        card.setPadding(dp(17), dp(14), dp(14), dp(14));
+        card.setBackground(gradientRect(new int[]{isDarkTheme() ? Color.rgb(29, 37, 52) : Color.WHITE,
+                isDarkTheme() ? Color.rgb(19, 26, 39) : Color.rgb(244, 248, 252)}, 25, tint));
+        card.setElevation(dp(8));
+        card.setClickable(true);
+        card.setFocusable(true);
+        FrameLayout iconShell = new FrameLayout(this);
+        iconShell.setBackground(roundRect(Color.argb(32, Color.red(tint), Color.green(tint), Color.blue(tint)), 18, tint));
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(iconResource);
+        icon.setColorFilter(tint);
+        iconShell.addView(icon, new FrameLayout.LayoutParams(dp(31), dp(31), Gravity.CENTER));
+        card.addView(iconShell, new LinearLayout.LayoutParams(dp(56), dp(56)));
+        LinearLayout labels = new LinearLayout(this);
+        labels.setOrientation(LinearLayout.VERTICAL);
+        labels.setPadding(dp(13), 0, dp(7), 0);
+        TextView heading = text(name, 18, true);
+        labels.addView(heading);
+        TextView caption = bodyText(detail);
+        caption.setTextSize(12);
+        caption.setMaxLines(2);
+        labels.addView(caption, margin(0, 3, 0, 0));
+        if (!badge.isEmpty()) {
+            TextView chip = text(badge, 9, true);
+            chip.setTextColor(Color.rgb(7, 40, 42));
+            chip.setGravity(Gravity.CENTER);
+            chip.setPadding(dp(8), dp(4), dp(8), dp(4));
+            chip.setBackground(roundRect(Color.rgb(94, 226, 201), 12, 0));
+            labels.addView(chip, margin(0, 7, 0, 0));
+        }
+        card.addView(labels, new LinearLayout.LayoutParams(0, -2, 1f));
+        TextView arrow = text("➜", 19, true);
+        arrow.setTextColor(tint);
+        arrow.setGravity(Gravity.CENTER);
+        arrow.setBackground(roundRect(isDarkTheme() ? Color.rgb(34, 44, 59) : Color.rgb(239, 243, 248), 24, tint));
+        card.addView(arrow, new LinearLayout.LayoutParams(dp(42), dp(42)));
+        card.setOnClickListener(v -> action.run());
+        return card;
+    }
+
+    private void addLaunchDockItem(LinearLayout dock, String label, int iconResource,
+                                   boolean selected, Runnable action) {
+        LinearLayout item = new LinearLayout(this);
+        item.setOrientation(LinearLayout.VERTICAL);
+        item.setGravity(Gravity.CENTER);
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(iconResource);
+        icon.setColorFilter(selected ? Color.rgb(53, 224, 205) : secondaryTextColor());
+        item.addView(icon, new LinearLayout.LayoutParams(dp(22), dp(22)));
+        TextView caption = text(label, 10, selected);
+        caption.setTextColor(selected ? Color.rgb(53, 224, 205) : secondaryTextColor());
+        item.addView(caption, margin(0, 2, 0, 0));
+        item.setOnClickListener(v -> action.run());
+        dock.addView(item, new LinearLayout.LayoutParams(0, -1, 1f));
+    }
+
+    private void enterSyncFromSelector() {
+        showingLaunchSelector = false;
+        pendingAiAfterPairing = false;
+        if (prefs.getString(PREF_SELECTED_PLAN, "").isEmpty()) showPlansStep(true);
+        else if (token == null || token.isEmpty()) showBotStep(true);
+        else if (prefs.getBoolean(PREF_TODUS_PIN_REQUESTED, false)) showPinStep(true);
+        else if (!todusPhone.isEmpty() && !todusPassword.isEmpty()) showHomeStep(true);
+        else showPhoneStep(true);
+    }
+
+    private void openAiFromSelector() {
+        showingLaunchSelector = false;
+        if (token == null || token.isEmpty()) {
+            pendingAiAfterPairing = true;
+            showBotStep(true);
+            return;
+        }
+        showAiChat(true);
+    }
+
+    @Override public void onBackPressed() {
+        if (showingAiChat) {
+            aiVoiceCallActive = false;
+            if (aiChatRequestInFlight) stopAiChatResponse();
+            showingAiChat = false;
+            showLaunchSelector(true);
+        } else if (!showingLaunchSelector) {
+            showLaunchSelector(true);
+        } else {
+            super.onBackPressed();
+        }
     }
 
     private void applyWallpaperBackground() {
@@ -3002,28 +3155,6 @@ public final class MainActivity extends ComponentActivity {
         balanceLayout.setMargins(0, 0, dp(20), dp(84));
         appRoot.addView(balance, balanceLayout);
         dashboardBalanceFab = balance;
-
-        FrameLayout ai = new FrameLayout(this);
-        GradientDrawable aiCircle = new GradientDrawable();
-        aiCircle.setShape(GradientDrawable.OVAL);
-        aiCircle = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[]{Color.rgb(255, 59, 87), Color.rgb(193, 18, 46)});
-        aiCircle.setShape(GradientDrawable.OVAL);
-        aiCircle.setStroke(dp(2), isDarkTheme() ? Color.rgb(67, 76, 96) : Color.WHITE);
-        ai.setBackground(aiCircle);
-        ai.setElevation(dp(12));
-        ai.setClickable(true);
-        ai.setFocusable(true);
-        TextView aiLabel = text("IA", 15, true);
-        aiLabel.setTextColor(Color.WHITE);
-        aiLabel.setGravity(Gravity.CENTER);
-        ai.addView(aiLabel, new FrameLayout.LayoutParams(dp(56), dp(56), Gravity.CENTER));
-        ai.setContentDescription("Abrir AiTod4S3");
-        ai.setOnClickListener(v -> showAiChat(true));
-        FrameLayout.LayoutParams aiLayout = new FrameLayout.LayoutParams(dp(56), dp(56), Gravity.BOTTOM | Gravity.END);
-        aiLayout.setMargins(0, 0, dp(20), dp(20));
-        appRoot.addView(ai, aiLayout);
-        dashboardFab = ai;
     }
 
     private void requestToDusBalance() {
@@ -4699,7 +4830,7 @@ public final class MainActivity extends ComponentActivity {
     private void addHomeTabs(LinearLayout page, boolean downloadsTab, boolean aiTabSelected) {
         LinearLayout tabs = new LinearLayout(this);
         tabs.setOrientation(LinearLayout.HORIZONTAL);
-        boolean showAi = hasAiPremiumAccess();
+        boolean showAi = true;
         addIconTab(tabs, "Todo: entregas ToDus", R.drawable.ic_inbox_delivery,
                 !downloadsTab && !aiTabSelected, () -> showHomeStep(true), 1f);
         addIconTab(tabs, "Descargas guardadas", R.drawable.ic_download_arrow,
@@ -4722,32 +4853,36 @@ public final class MainActivity extends ComponentActivity {
         page.setMinimumHeight(0);
         page.setBackground(themedBackground());
 
-        LinearLayout header = new LinearLayout(this);
-        header.setGravity(Gravity.CENTER_VERTICAL);
+        FrameLayout header = new FrameLayout(this);
         Button back = secondaryButton("");
         setButtonIcon(back, R.drawable.ic_arrow_back, Color.WHITE);
         back.setContentDescription("Volver");
         back.setPadding(0, 0, 0, 0);
-        back.setOnClickListener(v -> { showingAiChat = false; homeTabPageVisible = false; showDashboard(dashboardFilter, true); });
-        header.addView(back, new LinearLayout.LayoutParams(dp(42), dp(42)));
+        back.setOnClickListener(v -> {
+            if (aiChatRequestInFlight) stopAiChatResponse();
+            showingAiChat = false;
+            homeTabPageVisible = false;
+            showLaunchSelector(true);
+        });
+        FrameLayout.LayoutParams backParams = new FrameLayout.LayoutParams(dp(42), dp(42), Gravity.CENTER_VERTICAL | Gravity.START);
+        header.addView(back, backParams);
+        LinearLayout identity = new LinearLayout(this);
+        identity.setGravity(Gravity.CENTER_VERTICAL);
         FrameLayout brandOrb = createAiOrb(dp(34), false);
         LinearLayout.LayoutParams orbParams = new LinearLayout.LayoutParams(dp(34), dp(34));
-        orbParams.setMargins(dp(12), 0, dp(9), 0);
-        header.addView(brandOrb, orbParams);
-        LinearLayout identity = new LinearLayout(this);
-        identity.setOrientation(LinearLayout.VERTICAL);
-        identity.addView(text("AiTod4S3", 19, true));
-        aiChatStatus = text("en línea", 12, true);
+        orbParams.setMargins(0, 0, dp(9), 0);
+        identity.addView(brandOrb, orbParams);
+        LinearLayout identityLabels = new LinearLayout(this);
+        identityLabels.setOrientation(LinearLayout.VERTICAL);
+        identityLabels.addView(text("AiTod4S3", 19, true));
+        aiChatStatus = text("EN LÍNEA", 11, true);
         aiChatStatus.setTextColor(Color.rgb(53, 224, 140));
-        identity.addView(aiChatStatus, margin(0, 1, 0, 0));
-        header.addView(identity, new LinearLayout.LayoutParams(0, -2, 1f));
-        ImageButton newChat = new ImageButton(this);
-        newChat.setImageResource(R.drawable.ic_edit);
-        newChat.setColorFilter(Color.WHITE);
-        newChat.setBackground(roundRect(Color.rgb(29, 31, 40), 15, Color.rgb(78, 82, 98)));
-        newChat.setContentDescription("Nuevo chat");
-        newChat.setPadding(0, 0, 0, 0);
-        newChat.setOnClickListener(this::showAiChatOptions);
+        identityLabels.addView(aiChatStatus, margin(0, 1, 0, 0));
+        identity.addView(identityLabels);
+        FrameLayout.LayoutParams identityParams = new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER);
+        identityParams.leftMargin = dp(46);
+        identityParams.rightMargin = dp(46);
+        header.addView(identity, identityParams);
         aiCallButton = new ImageButton(this);
         aiCallButton.setImageResource(R.drawable.ic_call_voice);
         aiCallButton.setColorFilter(Color.WHITE);
@@ -4755,10 +4890,18 @@ public final class MainActivity extends ComponentActivity {
         aiCallButton.setBackground(roundRect(Color.rgb(29, 31, 40), 15, Color.rgb(78, 82, 98)));
         aiCallButton.setContentDescription("Iniciar llamada de voz con AiTod4S3");
         aiCallButton.setOnClickListener(v -> toggleAiVoiceCall());
-        LinearLayout.LayoutParams callParams = new LinearLayout.LayoutParams(dp(42), dp(42));
-        callParams.setMargins(dp(7), 0, dp(7), 0);
+        FrameLayout.LayoutParams callParams = new FrameLayout.LayoutParams(dp(42), dp(42), Gravity.CENTER_VERTICAL | Gravity.END);
+        callParams.rightMargin = dp(49);
         header.addView(aiCallButton, callParams);
-        header.addView(newChat, new LinearLayout.LayoutParams(dp(42), dp(42)));
+        ImageButton newChat = new ImageButton(this);
+        newChat.setImageResource(R.drawable.ic_edit);
+        newChat.setColorFilter(Color.WHITE);
+        newChat.setBackground(roundRect(Color.rgb(29, 31, 40), 15, Color.rgb(78, 82, 98)));
+        newChat.setContentDescription("Nuevo chat");
+        newChat.setPadding(0, 0, 0, 0);
+        newChat.setOnClickListener(this::showAiChatOptions);
+        FrameLayout.LayoutParams editParams = new FrameLayout.LayoutParams(dp(42), dp(42), Gravity.CENTER_VERTICAL | Gravity.END);
+        header.addView(newChat, editParams);
         page.addView(header, margin(0, 0, 0, 7));
 
         View progressTrack = new View(this);
@@ -4849,7 +4992,10 @@ public final class MainActivity extends ComponentActivity {
         composer.addView(aiSendButton, new LinearLayout.LayoutParams(dp(44), dp(44)));
         composerShell.addView(composer, new FrameLayout.LayoutParams(-1, -1));
         page.addView(composerShell, margin(0, 0, 0, 8));
-        aiSendButton.setOnClickListener(v -> { if (!aiChatRequestInFlight) sendAiMessage(); });
+        aiSendButton.setOnClickListener(v -> {
+            if (aiChatRequestInFlight) stopAiChatResponse();
+            else sendAiMessage();
+        });
         aiMicButton.setOnClickListener(v -> startAiVoiceInput());
         aiComposer.setOnEditorActionListener((view, actionId, event) -> { if (actionId == EditorInfo.IME_ACTION_SEND) { sendAiMessage(); return true; } return false; });
         loadAiChatHistory();
@@ -4951,20 +5097,14 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private void startAiThinkingTimeline() {
-        stopAiThinkingTimeline();
+        if (aiThinkingTicker != null) handler.removeCallbacks(aiThinkingTicker);
         aiThinkingStartedAt = System.currentTimeMillis();
+        aiThinkingVisibleSteps = 0;
         aiThinkingTicker = new Runnable() {
             @Override public void run() {
-                if (!aiChatRequestInFlight || aiActivityLabel == null) return;
-                long seconds = Math.max(0, (System.currentTimeMillis() - aiThinkingStartedAt) / 1000L);
-                String phase = seconds < 2 ? "Pensando"
-                        : (seconds < 5 ? "Analizando tu pregunta" : "Preparando una respuesta clara");
-                aiActivityLabel.setText(phase + "  ·  " + seconds + "s");
-                if (aiChatThinkingBubbleLabel != null) {
-                    aiChatThinkingBubbleLabel.setText(phase + "  ·  " + seconds + "s");
-                }
-                if (aiChatStatus != null) aiChatStatus.setText(phase.toUpperCase(java.util.Locale.ROOT));
-                handler.postDelayed(this, 1000L);
+                if (!aiChatRequestInFlight || aiConversationBox == null) return;
+                updateAiThinkingTimeline();
+                handler.postDelayed(this, 450L);
             }
         };
         handler.post(aiThinkingTicker);
@@ -4974,6 +5114,169 @@ public final class MainActivity extends ComponentActivity {
         if (aiThinkingTicker != null) {
             handler.removeCallbacks(aiThinkingTicker);
             aiThinkingTicker = null;
+        }
+        aiThinkingStartedAt = 0L;
+        aiThinkingTimerText = null;
+        aiThinkingStepUis.clear();
+        aiThinkingVisibleSteps = 0;
+    }
+
+    private String[][] aiThinkingStepsFor(String question) {
+        String normalized = question == null ? "" : question.toLowerCase(java.util.Locale.ROOT);
+        boolean technical = normalized.matches("(?s).*(apk|android|error|fallo|c[oó]digo|bot|app|program|compil|actualiz|repo).*?");
+        if (technical) {
+            return new String[][]{
+                    {"Entendiendo la solicitud", "Detectando el objetivo y el tipo de problema.", "> intención técnica · contexto recibido"},
+                    {"Revisando el contexto", "Relacionando tu pregunta con los mensajes recientes.", "> leyendo el contexto de esta conversación"},
+                    {"Redactando una solución", "Organizando los pasos para que sean claros y útiles.", "$ preparando una respuesta paso a paso"},
+                    {"Repasando la respuesta", "Comprobando que la explicación sea coherente.", "✓ revisión de claridad"}
+            };
+        }
+        return new String[][]{
+                {"Entendiendo tu pregunta", "Identificando el tema y lo que necesitas.", "> intención y contexto · listos"},
+                {"Reuniendo la información", "Tomando en cuenta los detalles de la conversación.", "> contexto del chat · revisado"},
+                {"Organizando la respuesta", "Ordenando los puntos más importantes.", "$ estructurando la respuesta"},
+                {"Repasando los puntos clave", "Revisando que la respuesta sea clara.", "✓ revisión de claridad"}
+        };
+    }
+
+    private LinearLayout buildAiThinkingPanel() {
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(dp(15), dp(13), dp(15), dp(12));
+        panel.setBackground(roundRect(Color.rgb(12, 15, 20), 21, Color.rgb(49, 120, 106)));
+        panel.setElevation(dp(2));
+        LinearLayout header = new LinearLayout(this);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.addView(createAiOrb(dp(26), false), new LinearLayout.LayoutParams(dp(26), dp(26)));
+        TextView heading = text("Resolviendo tu solicitud", 15, true);
+        heading.setTextColor(Color.rgb(239, 244, 247));
+        header.addView(heading, margin(8, 0, 0, 0));
+        View gap = new View(this);
+        header.addView(gap, new LinearLayout.LayoutParams(0, 1, 1f));
+        TextView timer = text("0 s", 12, true);
+        timer.setTextColor(Color.rgb(120, 237, 211));
+        timer.setGravity(Gravity.CENTER);
+        timer.setPadding(dp(9), dp(4), dp(9), dp(4));
+        timer.setBackground(roundRect(Color.rgb(18, 43, 41), 15, Color.rgb(42, 111, 95)));
+        aiThinkingTimerText = timer;
+        header.addView(timer, new LinearLayout.LayoutParams(-2, -2));
+        panel.addView(header);
+        View divider = new View(this);
+        divider.setBackgroundColor(Color.argb(35, 255, 255, 255));
+        panel.addView(divider, margin(0, 10, 0, 8));
+
+        aiThinkingStepUis.clear();
+        aiThinkingVisibleSteps = 0;
+        String question = "";
+        for (int i = aiChatMessages.size() - 1; i >= 0; i--) {
+            if ("user".equals(aiChatMessages.get(i).role)) { question = aiChatMessages.get(i).content; break; }
+        }
+        String[][] definitions = aiThinkingStepsFor(question);
+        for (int i = 0; i < definitions.length; i++) {
+            AiThinkingStepUi item = new AiThinkingStepUi();
+            if (i > 0) {
+                item.connector = new View(this);
+                item.connector.setBackgroundColor(Color.rgb(58, 67, 75));
+                LinearLayout.LayoutParams connectorParams = new LinearLayout.LayoutParams(dp(1), dp(11));
+                connectorParams.leftMargin = dp(11);
+                panel.addView(item.connector, connectorParams);
+            }
+            item.row = new LinearLayout(this);
+            item.row.setGravity(Gravity.TOP);
+            item.row.setAlpha(0f);
+            item.row.setTranslationY(dp(6));
+            item.marker = text("···", 11, true);
+            item.marker.setGravity(Gravity.CENTER);
+            item.marker.setTextColor(Color.rgb(137, 146, 158));
+            item.marker.setBackground(roundRect(Color.rgb(38, 44, 52), 14, 0));
+            item.row.addView(item.marker, new LinearLayout.LayoutParams(dp(23), dp(23)));
+            LinearLayout copy = new LinearLayout(this);
+            copy.setOrientation(LinearLayout.VERTICAL);
+            LinearLayout.LayoutParams copyParams = new LinearLayout.LayoutParams(0, -2, 1f);
+            copyParams.setMargins(dp(9), 0, 0, 0);
+            item.row.addView(copy, copyParams);
+            item.title = text(definitions[i][0], 13, true);
+            item.title.setTextColor(Color.rgb(119, 127, 139));
+            copy.addView(item.title);
+            item.detail = bodyText(definitions[i][1]);
+            item.detail.setTextSize(11);
+            item.detail.setVisibility(View.GONE);
+            copy.addView(item.detail, margin(0, 2, 0, 0));
+            item.terminal = text(definitions[i][2], 10, false);
+            item.terminal.setTypeface(android.graphics.Typeface.MONOSPACE);
+            item.terminal.setSingleLine(true);
+            item.terminal.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            item.terminal.setTextColor(Color.rgb(154, 219, 197));
+            item.terminal.setPadding(dp(8), dp(5), dp(8), dp(5));
+            item.terminal.setBackground(roundRect(Color.rgb(17, 23, 28), 8, Color.rgb(39, 52, 55)));
+            item.terminal.setVisibility(View.GONE);
+            copy.addView(item.terminal, margin(0, 6, 0, 0));
+            item.progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+            item.progress.setMax(100);
+            item.progress.setProgressTintList(android.content.res.ColorStateList.valueOf(Color.rgb(49, 220, 174)));
+            item.progress.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.rgb(34, 53, 49)));
+            item.progress.setProgress(0);
+            item.progress.setVisibility(View.GONE);
+            copy.addView(item.progress, new LinearLayout.LayoutParams(-1, dp(4)));
+            ((LinearLayout.LayoutParams) item.progress.getLayoutParams()).topMargin = dp(6);
+            panel.addView(item.row, margin(0, 0, 0, 1));
+            aiThinkingStepUis.add(item);
+        }
+        LinearLayout pause = new LinearLayout(this);
+        pause.setGravity(Gravity.CENTER);
+        TextView pauseIcon = text("Ⅱ", 13, true);
+        pauseIcon.setTextColor(Color.rgb(164, 174, 184));
+        pause.addView(pauseIcon);
+        TextView pauseLabel = text("Toca pausa para detener la respuesta", 11, false);
+        pauseLabel.setTextColor(Color.rgb(150, 160, 170));
+        pause.addView(pauseLabel, margin(6, 0, 0, 0));
+        panel.addView(pause, margin(0, 10, 0, 0));
+        updateAiThinkingTimeline();
+        return panel;
+    }
+
+    private void updateAiThinkingTimeline() {
+        if (!aiChatRequestInFlight) return;
+        long elapsed = Math.max(0L, System.currentTimeMillis() - aiThinkingStartedAt);
+        long seconds = elapsed / 1000L;
+        if (aiThinkingTimerText != null) aiThinkingTimerText.setText(seconds + " s");
+        if (aiChatThinkingBubbleLabel != null) aiChatThinkingBubbleLabel.setText("Resolviendo tu solicitud · " + seconds + " s");
+        int current = Math.min(3, (int) (elapsed / 1750L));
+        int visible = Math.min(aiThinkingStepUis.size(), current + 2);
+        if (visible > aiThinkingVisibleSteps) {
+            for (int i = aiThinkingVisibleSteps; i < visible; i++) {
+                AiThinkingStepUi item = aiThinkingStepUis.get(i);
+                item.row.setVisibility(View.VISIBLE);
+                item.row.animate().alpha(1f).translationY(0f).setDuration(190L).start();
+            }
+            aiThinkingVisibleSteps = visible;
+        }
+        for (int i = 0; i < aiThinkingStepUis.size(); i++) {
+            AiThinkingStepUi item = aiThinkingStepUis.get(i);
+            boolean rowVisible = i < visible;
+            boolean completed = i < current;
+            boolean active = i == current;
+            item.row.setVisibility(rowVisible ? View.VISIBLE : View.GONE);
+            if (item.connector != null) item.connector.setVisibility(i < visible - 1 ? View.VISIBLE : View.GONE);
+            item.marker.setText(completed ? "✓" : active ? "✦" : "···");
+            item.marker.setTextColor(completed ? Color.rgb(126, 255, 190) : active ? Color.WHITE : Color.rgb(137, 146, 158));
+            item.marker.setBackground(roundRect(completed ? Color.rgb(19, 69, 49) : active ? Color.rgb(191, 39, 60) : Color.rgb(38, 44, 52), 14, 0));
+            item.title.setTextColor(completed || active ? Color.rgb(235, 239, 244) : Color.rgb(116, 124, 137));
+            item.title.setTypeface(null, active ? android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL);
+            boolean detailsVisible = completed || active;
+            item.detail.setVisibility(detailsVisible ? View.VISIBLE : View.GONE);
+            item.terminal.setVisibility(detailsVisible ? View.VISIBLE : View.GONE);
+            item.progress.setVisibility(active ? View.VISIBLE : View.GONE);
+            if (active) {
+                int local = (int) (elapsed % 1750L);
+                item.progress.setProgress(Math.min(95, 12 + (local * 80 / 1750)));
+            }
+        }
+        if (aiActivityLabel != null) aiActivityLabel.setText("ANALIZANDO TU PREGUNTA · " + seconds + " s");
+        if (aiChatStatus != null) {
+            aiChatStatus.setText("ANALIZANDO TU PREGUNTA");
+            aiChatStatus.setTextColor(Color.rgb(68, 198, 238));
         }
     }
 
@@ -5032,7 +5335,14 @@ public final class MainActivity extends ComponentActivity {
         } else {
             aiConversationBox.setGravity(Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         }
+        boolean thinkingPanelAdded = false;
+        aiStreamingReplyBody = null;
         for (AiChatMessage message : aiChatMessages) {
+            if (aiChatRequestInFlight && message == aiStreamingAssistantMessage) {
+                aiConversationBox.addView(buildAiThinkingPanel(), margin(0, 0, 0, 10));
+                thinkingPanelAdded = true;
+                if (message.content.isEmpty()) continue;
+            }
             boolean userMessage = "user".equals(message.role);
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
@@ -5057,6 +5367,7 @@ public final class MainActivity extends ComponentActivity {
                 body.setTextSize(15.5f);
                 body.setLineSpacing(dp(6), 1f);
                 answer.addView(body, margin(0, 8, 0, 0));
+                if (message == aiStreamingAssistantMessage) aiStreamingReplyBody = body;
                 ImageButton copy = new ImageButton(this);
                 copy.setImageResource(R.drawable.ic_content_copy);
                 copy.setColorFilter(Color.rgb(138, 144, 166));
@@ -5070,53 +5381,8 @@ public final class MainActivity extends ComponentActivity {
             }
             aiConversationBox.addView(row, margin(0, 0, 0, 14));
         }
-        if (aiChatRequestInFlight) {
-            LinearLayout thinking = new LinearLayout(this);
-            thinking.setOrientation(LinearLayout.VERTICAL);
-            thinking.setPadding(dp(16), dp(14), dp(16), dp(14));
-            thinking.setBackground(roundRect(Color.rgb(15, 17, 23), 24, Color.argb(90, 56, 225, 255)));
-            LinearLayout thinkingHeader = new LinearLayout(this);
-            thinkingHeader.setGravity(Gravity.CENTER_VERTICAL);
-            thinkingHeader.addView(createAiOrb(dp(26), false), new LinearLayout.LayoutParams(dp(26), dp(26)));
-            TextView label = text("Pensando…", 15, true);
-            label.setTextColor(Color.rgb(234, 249, 255));
-            aiChatThinkingBubbleLabel = label;
-            thinkingHeader.addView(label, margin(9, 0, 0, 0));
-            TextView elapsed = text("0 s", 13, false);
-            elapsed.setTextColor(Color.rgb(138, 144, 166));
-            LinearLayout.LayoutParams elapsedParams = new LinearLayout.LayoutParams(-2, -2);
-            elapsedParams.gravity = Gravity.CENTER_VERTICAL;
-            elapsedParams.weight = 1f;
-            thinkingHeader.addView(elapsed, elapsedParams);
-            thinking.addView(thinkingHeader);
-            View line = new View(this);
-            line.setBackgroundColor(Color.argb(20, 255, 255, 255));
-            thinking.addView(line, margin(0, 12, 0, 5));
-            String[] steps = {"Entendiendo tu pregunta", "Buscando en la guía de actualización", "Preparando los pasos"};
-            for (int i = 0; i < steps.length; i++) {
-                LinearLayout step = new LinearLayout(this);
-                step.setGravity(Gravity.CENTER_VERTICAL);
-                ImageView stepIcon = new ImageView(this);
-                stepIcon.setPadding(dp(4), dp(4), dp(4), dp(4));
-                stepIcon.setImageResource(i == 0 ? R.drawable.ic_check : R.drawable.ic_ai_sparkle);
-                stepIcon.setColorFilter(i == 0 ? Color.rgb(53, 224, 140) : i == 1 ? Color.rgb(56, 225, 255) : Color.rgb(109, 115, 132));
-                step.addView(stepIcon, new LinearLayout.LayoutParams(dp(24), dp(24)));
-                TextView stepText = text(steps[i], 14, i == 1);
-                stepText.setTextColor(i == 2 ? Color.rgb(109, 115, 132) : Color.rgb(233, 235, 243));
-                step.addView(stepText, margin(8, 0, 0, 0));
-                thinking.addView(step, new LinearLayout.LayoutParams(-1, dp(38)));
-            }
-            for (int width : new int[]{340, 300, 210}) {
-                View skeleton = new View(this);
-                skeleton.setBackground(roundRect(Color.argb(18, 255, 255, 255), 7, 0));
-                thinking.addView(skeleton, new LinearLayout.LayoutParams(Math.min(dp(width), getResources().getDisplayMetrics().widthPixels - dp(88)), dp(13)));
-                ((LinearLayout.LayoutParams) skeleton.getLayoutParams()).setMargins(0, dp(5), 0, 0);
-            }
-            TextView pauseHint = text("Toca pausa para detener la respuesta", 12, true);
-            pauseHint.setTextColor(Color.rgb(170, 176, 194));
-            pauseHint.setGravity(Gravity.CENTER);
-            thinking.addView(pauseHint, margin(0, 12, 0, 0));
-            aiConversationBox.addView(thinking, margin(0, 0, 0, 10));
+        if (aiChatRequestInFlight && !thinkingPanelAdded) {
+            aiConversationBox.addView(buildAiThinkingPanel(), margin(0, 0, 0, 10));
         }
         aiConversationScroll.post(() -> aiConversationScroll.scrollTo(0, Math.max(0, aiConversationBox.getHeight() - aiConversationScroll.getHeight())));
     }
@@ -5403,11 +5669,6 @@ public final class MainActivity extends ComponentActivity {
             stopAiVoiceCall();
             return;
         }
-        if (!hasAiPremiumAccess()) {
-            Toast.makeText(this, "La llamada de voz requiere Premium activo y verificado.", Toast.LENGTH_LONG).show();
-            showPlansStep(true);
-            return;
-        }
         if (Build.VERSION.SDK_INT >= 23 && checkSelfPermission(Manifest.permission.RECORD_AUDIO)
                 != PackageManager.PERMISSION_GRANTED) {
             aiVoiceCallActive = true;
@@ -5521,10 +5782,18 @@ public final class MainActivity extends ComponentActivity {
         Toast.makeText(this, "Respuesta copiada.", Toast.LENGTH_SHORT).show();
     }
 
+    private String aiHistoryPreferenceKey() {
+        return PREF_AI_CHAT_HISTORY;
+    }
+
     private void loadAiChatHistory() {
-        if (aiChatHistoryLoaded || prefs == null) return;
+        if (prefs == null) return;
+        String key = aiHistoryPreferenceKey();
+        if (aiChatHistoryLoaded && key.equals(loadedAiHistoryKey)) return;
+        aiChatMessages.clear();
         aiChatHistoryLoaded = true;
-        String saved = prefs.getString(PREF_AI_CHAT_HISTORY, "[]");
+        loadedAiHistoryKey = key;
+        String saved = prefs.getString(key, "[]");
         try {
             JSONArray rows = new JSONArray(saved);
             int start = Math.max(0, rows.length() - 24);
@@ -5538,7 +5807,7 @@ public final class MainActivity extends ComponentActivity {
                 }
             }
         } catch (org.json.JSONException ignored) {
-            prefs.edit().remove(PREF_AI_CHAT_HISTORY).apply();
+            prefs.edit().remove(aiHistoryPreferenceKey()).apply();
         }
     }
 
@@ -5557,7 +5826,7 @@ public final class MainActivity extends ComponentActivity {
                 // El historial restante se conserva si un mensaje individual no pudiera serializarse.
             }
         }
-        prefs.edit().putString(PREF_AI_CHAT_HISTORY, rows.toString()).apply();
+        prefs.edit().putString(aiHistoryPreferenceKey(), rows.toString()).apply();
     }
 
     private void confirmClearAiChat() {
@@ -5589,16 +5858,48 @@ public final class MainActivity extends ComponentActivity {
         });
     }
 
+    private void stopAiChatResponse() {
+        if (!aiChatRequestInFlight) return;
+        aiRequestGeneration++;
+        aiChatRequestInFlight = false;
+        HttpURLConnection connection = aiStreamConnection;
+        aiStreamConnection = null;
+        if (connection != null) connection.disconnect();
+        stopAiThinkingTimeline();
+        if (aiStreamingAssistantMessage != null && aiStreamingAssistantMessage.content.isEmpty()) {
+            aiChatMessages.remove(aiStreamingAssistantMessage);
+        }
+        aiStreamingAssistantMessage = null;
+        aiStreamingReplyBody = null;
+        if (aiSendButton != null) {
+            aiSendButton.setEnabled(true);
+            setAiImageIcon(aiSendButton, R.drawable.ic_send, Color.WHITE);
+            aiSendButton.setContentDescription("Enviar pregunta");
+        }
+        if (aiChatStatus != null) {
+            aiChatStatus.setText("EN LÍNEA");
+            aiChatStatus.setTextColor(Color.rgb(53, 224, 140));
+        }
+        setAiActivityState("Respuesta pausada", false, false);
+        if (aiVoiceCallActive) stopAiVoiceCall();
+        persistAiChatHistory();
+        renderAiConversation();
+    }
+
     private void sendAiMessage() {
         if (aiChatRequestInFlight || aiComposer == null || aiSendButton == null) return;
-        if (!hasAiPremiumAccess()) {
-            Toast.makeText(this, "AiTod4S3 requiere Premium activo y verificado.", Toast.LENGTH_LONG).show();
-            showPlansStep(true);
-            return;
-        }
         final String userText = aiComposer.getText().toString().trim();
         if (userText.isEmpty()) {
             aiComposer.setError("Escribe una pregunta");
+            return;
+        }
+        if (token == null || token.isEmpty()) {
+            pendingAiAfterPairing = true;
+            showBotStep(true);
+            return;
+        }
+        if (userText.length() > 4000) {
+            aiComposer.setError("El mensaje admite hasta 4000 caracteres");
             return;
         }
         android.view.inputmethod.InputMethodManager inputMethod =
@@ -5607,105 +5908,153 @@ public final class MainActivity extends ComponentActivity {
         aiComposer.clearFocus();
         appRoot.requestFocus();
         final String currentToken = token == null ? "" : token;
-        if (currentToken.isEmpty()) {
-            aiChatStatus.setText("Vincula tu cuenta de Telegram para usar AiTod4S3.");
-            return;
-        }
         aiChatMessages.add(new AiChatMessage("user", userText));
+        final AiChatMessage assistantMessage = new AiChatMessage("assistant", "");
+        aiStreamingAssistantMessage = assistantMessage;
+        aiStreamingReplyBody = null;
+        aiChatMessages.add(assistantMessage);
         if (aiChatMessages.size() > 24) aiChatMessages.subList(0, aiChatMessages.size() - 24).clear();
         persistAiChatHistory();
         aiComposer.setText("");
         aiChatRequestInFlight = true;
+        aiThinkingStartedAt = System.currentTimeMillis();
+        aiThinkingVisibleSteps = 0;
         renderAiConversation();
-        setAiActivityState("AiTod4S3 está escribiendo…", false, true);
+        setAiActivityState("Resolviendo tu solicitud", false, true);
         if (aiVoiceCallActive) setAiVoiceCallStatus("AiTod4S3 ESTÁ PENSANDO…");
         startAiThinkingTimeline();
-        aiSendButton.setEnabled(false);
+        aiSendButton.setEnabled(true);
         setAiImageIcon(aiSendButton, R.drawable.ic_pause, Color.WHITE);
-        aiChatStatus.setText("PREPARANDO TU RESPUESTA");
-        final int requestGeneration = appAccessGeneration;
+        aiSendButton.setContentDescription("Pausar respuesta");
+        aiChatStatus.setText("ANALIZANDO TU PREGUNTA");
+        aiChatStatus.setTextColor(Color.rgb(68, 198, 238));
+        final int accessGeneration = appAccessGeneration;
+        final int requestGeneration = ++aiRequestGeneration;
         JSONArray messages = new JSONArray();
-        int from = Math.max(0, aiChatMessages.size() - 12);
+        int contextEnd = aiChatMessages.size() - 1; // Omitir la burbuja asistente vacía que recibirá los deltas.
+        int from = Math.max(0, contextEnd - 12);
         int totalChars = 0;
-        int safeFrom = aiChatMessages.size();
-        for (int i = aiChatMessages.size() - 1; i >= from; i--) {
+        int safeFrom = contextEnd + 1;
+        int maxContextChars = 7800;
+        for (int i = contextEnd; i >= from; i--) {
             int size = aiChatMessages.get(i).content.length();
-            if (totalChars + size > 7800) break;
+            if (totalChars + size > maxContextChars) break;
             totalChars += size;
             safeFrom = i;
         }
-        for (int i = safeFrom; i < aiChatMessages.size(); i++) {
+        for (int i = safeFrom; i <= contextEnd; i++) {
             AiChatMessage item = aiChatMessages.get(i);
             try {
-                JSONObject row = new JSONObject();
-                row.put("role", item.role);
-                row.put("content", item.content);
-                messages.put(row);
-            } catch (org.json.JSONException ignored) {
-                // Los dos campos son strings, por lo que normalmente no pueden fallar.
-            }
+                messages.put(new JSONObject().put("role", item.role).put("content", item.content));
+            } catch (org.json.JSONException ignored) { }
         }
         new Thread(() -> {
-            String reply = null;
-            String failure = null;
+            HttpURLConnection connection = null;
+            String failure = "";
+            StringBuilder received = new StringBuilder();
             try {
-                JSONObject response = request("POST", "/api/app/ai/chat",
-                        new JSONObject().put("messages", messages).toString(), currentToken);
-                reply = response.optString("reply", "").trim();
-                if (reply.isEmpty()) failure = "La IA no devolvió texto. Inténtalo de nuevo.";
+                if (requestGeneration != aiRequestGeneration) return;
+                URL url = new URL(API_BASE + "/api/app/ai/chat/stream");
+                connection = (HttpURLConnection) url.openConnection();
+                aiStreamConnection = connection;
+                if (requestGeneration != aiRequestGeneration) {
+                    connection.disconnect();
+                    return;
+                }
+                connection.setRequestMethod("POST");
+                connection.setConnectTimeout(20_000);
+                connection.setReadTimeout(75_000);
+                connection.setDoOutput(true);
+                connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+                connection.setRequestProperty("Accept", "text/event-stream, application/json");
+                connection.setRequestProperty("Cache-Control", "no-cache");
+                if (!currentToken.isEmpty()) connection.setRequestProperty("Authorization", "Bearer " + currentToken);
+                else throw new IOException("unauthorized");
+                byte[] body = new JSONObject().put("messages", messages).toString().getBytes(StandardCharsets.UTF_8);
+                connection.setFixedLengthStreamingMode(body.length);
+                try (OutputStream output = connection.getOutputStream()) { output.write(body); }
+                int status = connection.getResponseCode();
+                InputStream responseStream = status >= 400 ? connection.getErrorStream() : connection.getInputStream();
+                String contentType = connection.getContentType() == null ? "" : connection.getContentType();
+                if (responseStream == null) throw new IOException("HTTP " + status);
+                if (!contentType.toLowerCase(java.util.Locale.ROOT).contains("text/event-stream")) {
+                    ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+                    byte[] buffer = new byte[4096];
+                    int count;
+                    while ((count = responseStream.read(buffer)) != -1 && bytes.size() < 65_536) bytes.write(buffer, 0, count);
+                    JSONObject error = new JSONObject(new String(bytes.toByteArray(), StandardCharsets.UTF_8));
+                    throw new IOException("HTTP " + status + " " + error.optString("error", "ai_unavailable"));
+                }
+                try (BufferedReader reader = new BufferedReader(new InputStreamReader(responseStream, StandardCharsets.UTF_8))) {
+                    String line;
+                    while ((line = reader.readLine()) != null) {
+                        if (!line.startsWith("data:")) continue;
+                        String data = line.substring(5).trim();
+                        if (data.isEmpty()) continue;
+                        JSONObject event = new JSONObject(data);
+                        String type = event.optString("type", "");
+                        if ("delta".equals(type)) {
+                            String fragment = event.optString("content", "");
+                            if (!fragment.isEmpty()) {
+                                received.append(fragment);
+                                String partial = received.toString();
+                                runOnUiThread(() -> {
+                                    if (requestGeneration == aiRequestGeneration && accessGeneration == appAccessGeneration
+                                            && currentToken.equals(token) && !appBanned && showingAiChat) {
+                                        assistantMessage.content = partial;
+                                        if (aiStreamingReplyBody != null) aiStreamingReplyBody.setText(partial);
+                                        else renderAiConversation();
+                                        if (aiConversationScroll != null) aiConversationScroll.post(
+                                                () -> aiConversationScroll.fullScroll(View.FOCUS_DOWN));
+                                    }
+                                });
+                            }
+                        } else if ("error".equals(type)) {
+                            throw new IOException(event.optString("error", "ai_unavailable"));
+                        } else if ("done".equals(type)) {
+                            if (received.length() == 0) received.append(event.optString("reply", ""));
+                        }
+                    }
+                }
+                if (received.toString().trim().isEmpty()) throw new IOException("ai_invalid_response");
             } catch (Exception e) {
                 String raw = e.getMessage() == null ? "" : e.getMessage();
-                String safeStatus = raw.startsWith("HTTP ")
-                        ? raw.replaceAll("[^A-Za-z0-9 _:-]", "").substring(0, Math.min(100, raw.replaceAll("[^A-Za-z0-9 _:-]", "").length()))
-                        : "";
-                android.util.Log.e(LOG_TAG, "AiTod4S3 request failed: " + e.getClass().getSimpleName()
-                        + (safeStatus.isEmpty() ? "" : " " + safeStatus));
-                if (raw.contains("premium_required")) failure = "AiTod4S3 está disponible solo con Premium activo y verificado.";
-                else if (raw.contains("ai_not_configured")) failure = "El servicio AiTod4S3 todavía no está configurado en el servidor.";
-                else if (raw.contains("ai_credits_exhausted")) failure = "Se agotó el saldo de la clave de IA. Recárgalo en NoTrack → API Keys y vuelve a intentarlo.";
-                else if (raw.contains("ai_provider_daily_cap")) failure = "La clave llegó a su tope diario de gasto. Súbelo en NoTrack → API Keys o espera al reinicio UTC.";
-                else if (raw.contains("ai_payment_required")) failure = "La clave de IA requiere saldo o tiene un límite de gasto activo. Revísala en NoTrack → API Keys.";
-                else if (raw.contains("ai_daily_limit")) failure = "Alcanzaste el límite diario de consultas. Vuelve a intentarlo mañana.";
-                else if (raw.contains("ai_service_daily_limit")) failure = "AiTod4S3 alcanzó su límite diario. Inténtalo más tarde.";
-                else if (raw.contains("ai_rate_limited") || raw.contains("ai_busy")) failure = "Hay muchas consultas en este momento. Espera un poco y vuelve a intentarlo.";
-                else if (raw.contains("ai_provider_auth")) failure = "El servicio de IA requiere renovar su configuración. Contacta al administrador.";
-                else if (raw.contains("ai_provider_endpoint")) failure = "El servidor no encontró la dirección de la IA. Se corrigió la ruta del servicio; vuelve a probar cuando termine el despliegue.";
-                else if (raw.contains("ai_provider_request")) failure = "El proveedor rechazó la solicitud. Revisa que el servidor tenga la clave IASINCENSURA completa y actualizada.";
-                else if (raw.contains("ai_provider_access")) failure = "La clave de IA no tiene acceso al servicio. El administrador debe revisar o renovar la clave.";
-                else if (raw.contains("ai_fallback_unavailable")) failure = "El respaldo web de AiTod4S3 no responde ahora. Inténtalo de nuevo más tarde.";
-                else if (raw.contains("ai_provider_error") || raw.contains("ai_invalid_response")) failure = "El proveedor de IA devolvió una respuesta inesperada. Inténtalo de nuevo más tarde.";
-                else if (raw.contains("HTTP 404")) failure = "Railway todavía no tiene activa la ruta nueva de la IA. Espera a que termine el despliegue del backend y vuelve a probar.";
-                else if (raw.contains("HTTP 401")) failure = "La sesión de la aplicación venció. Vuelve a vincular la app desde el bot.";
-                else if (raw.contains("HTTP 500")) failure = "El backend de Railway devolvió un error interno. Revisa el despliegue y los logs del servicio.";
-                else if (raw.contains("ai_unavailable") || raw.contains("HTTP 502") || raw.contains("HTTP 503")) failure = "El servicio de IA no responde ahora. Espera un momento y vuelve a intentarlo.";
-                else if (e instanceof java.net.UnknownHostException || e instanceof java.net.ConnectException) failure = "No se pudo alcanzar el servidor de Railway. Comprueba Internet y que el servicio esté activo.";
+                if (raw.contains("ai_rate_limited") || raw.contains("ai_busy")) failure = "Hay muchas consultas en este momento. Espera un poco y vuelve a intentarlo.";
+                else if (raw.contains("ai_credits_exhausted") || raw.contains("ai_payment_required")) failure = "El servicio de IA está temporalmente sin saldo. Inténtalo más tarde.";
+                else if (raw.contains("ai_provider_daily_cap")) failure = "El servicio de IA alcanzó su límite diario. Inténtalo más tarde.";
+                else if (raw.contains("ai_fallback_unavailable")) failure = "El respaldo de AiTod4S3 no responde ahora. Inténtalo más tarde.";
+                else if (raw.contains("ai_unavailable") || raw.contains("ai_invalid_response") || raw.contains("HTTP 502") || raw.contains("HTTP 503")) failure = "El servicio de IA no responde ahora. Espera un momento y vuelve a intentarlo.";
+                else if (raw.contains("HTTP 401")) failure = "La sesión venció. Vuelve a vincular la aplicación desde el bot.";
                 else if (e instanceof java.net.SocketTimeoutException) failure = "La conexión tardó demasiado. Comprueba Internet e inténtalo otra vez.";
-                else failure = "No se pudo conectar con AiTod4S3 (" + e.getClass().getSimpleName() + "). Comprueba la conexión y el despliegue del servidor.";
+                else failure = "No se pudo conectar con AiTod4S3. Comprueba Internet e inténtalo de nuevo.";
+            } finally {
+                if (connection != null) connection.disconnect();
+                if (aiStreamConnection == connection) aiStreamConnection = null;
             }
-            final String finalReply = reply;
             final String finalFailure = failure;
+            final String finalReply = received.toString().trim();
             runOnUiThread(() -> {
-                if (currentToken.equals(token) && requestGeneration == appAccessGeneration && !appBanned
-                        && aiConversationBox != null) {
-                    if (finalReply != null) {
-                        aiChatStatus.setText("ESCRIBIENDO RESPUESTA");
+                boolean stillCurrent = requestGeneration == aiRequestGeneration && accessGeneration == appAccessGeneration
+                        && currentToken.equals(token) && !appBanned && showingAiChat;
+                if (stillCurrent) {
+                    if (!finalReply.isEmpty()) {
+                        assistantMessage.content = finalReply;
+                        aiChatStatus.setText("EN LÍNEA");
+                        aiChatStatus.setTextColor(Color.rgb(53, 224, 140));
                         if (aiVoiceCallActive) {
                             setAiVoiceCallStatus("AiTod4S3 ESTÁ HABLANDO…");
-                            aiChatRequestInFlight = false;
-                            stopAiThinkingTimeline();
+                            aiVoiceCallWaitingForReply = true;
+                            speakAiReply(finalReply);
+                        } else if (prefs != null && prefs.getBoolean(PREF_AI_VOICE_MODE, false)) {
                             speakAiReply(finalReply);
                         }
-                        setAiActivityState("AiTod4S3 está redactando…", false, true);
-                        aiChatMessages.add(new AiChatMessage("assistant", ""));
-                        renderAiConversation();
-                        typeAiReply(finalReply, 0, currentToken, requestGeneration);
+                        setAiActivityState("Respuesta lista", false, false);
                     } else {
-                        aiChatRequestInFlight = false;
-                        stopAiThinkingTimeline();
-                        String visibleFailure = finalFailure == null ? "No se pudo obtener una respuesta." : finalFailure;
-                        aiChatStatus.setText("NO SE PUDO RESPONDER");
+                        if (assistantMessage.content.isEmpty()) assistantMessage.content = finalFailure.isEmpty()
+                                ? "No se pudo obtener una respuesta." : finalFailure;
+                        aiChatStatus.setText("EN LÍNEA");
+                        aiChatStatus.setTextColor(Color.rgb(53, 224, 140));
                         setAiActivityState("Inténtalo de nuevo", false, false);
-                        aiChatMessages.add(new AiChatMessage("assistant", visibleFailure));
                         if (aiVoiceCallActive) {
                             aiVoiceCallWaitingForReply = false;
                             handler.postDelayed(() -> {
@@ -5713,51 +6062,24 @@ public final class MainActivity extends ComponentActivity {
                             }, 500L);
                         }
                     }
+                    aiChatRequestInFlight = false;
+                    stopAiThinkingTimeline();
+                    aiStreamingAssistantMessage = null;
+                    aiStreamingReplyBody = null;
+                    if (aiSendButton != null) aiSendButton.setContentDescription("Enviar pregunta");
                     if (aiChatMessages.size() > 24) aiChatMessages.subList(0, aiChatMessages.size() - 24).clear();
                     persistAiChatHistory();
                     renderAiConversation();
+                } else if (requestGeneration == aiRequestGeneration) {
+                    aiChatRequestInFlight = false;
+                    stopAiThinkingTimeline();
                 }
-                if (aiSendButton != null) {
-                    aiSendButton.setEnabled(!aiChatRequestInFlight);
-                    if (!aiChatRequestInFlight) setAiImageIcon(aiSendButton, R.drawable.ic_send, Color.WHITE);
+                if (aiSendButton != null && requestGeneration == aiRequestGeneration) {
+                    aiSendButton.setEnabled(true);
+                    setAiImageIcon(aiSendButton, R.drawable.ic_send, Color.WHITE);
                 }
             });
-        }, "aitod4s3-chat").start();
-    }
-
-    /** Muestra la respuesta como texto progresivo, con ritmo humano y sin bloquear el hilo de UI. */
-    private void typeAiReply(String reply, int offset, String requestToken, int requestGeneration) {
-        if (reply == null || aiChatMessages.isEmpty() || !requestToken.equals(token)
-                || requestGeneration != appAccessGeneration || isFinishing()) {
-            aiChatRequestInFlight = false;
-            stopAiThinkingTimeline();
-            if (aiSendButton != null) { aiSendButton.setEnabled(true); setAiImageIcon(aiSendButton, R.drawable.ic_send, Color.WHITE); }
-            return;
-        }
-        AiChatMessage message = aiChatMessages.get(aiChatMessages.size() - 1);
-        if (!"assistant".equals(message.role)) return;
-        int next = Math.min(reply.length(), offset + (offset < 18 ? 1 : 2));
-        message.content = reply.substring(0, next);
-        renderAiConversation();
-        if (next < reply.length()) {
-            long delay = reply.charAt(next - 1) == '\n' ? 90L
-                    : (reply.charAt(next - 1) == '.' || reply.charAt(next - 1) == ',' ? 42L : 22L);
-            handler.postDelayed(() -> typeAiReply(reply, next, requestToken, requestGeneration), delay);
-            return;
-        }
-        aiChatRequestInFlight = false;
-        stopAiThinkingTimeline();
-        if (aiChatMessages.size() > 24) aiChatMessages.subList(0, aiChatMessages.size() - 24).clear();
-        persistAiChatHistory();
-        renderAiConversation();
-        if (!aiVoiceCallActive && prefs != null && prefs.getBoolean(PREF_AI_VOICE_MODE, false)) {
-            aiChatStatus.setText("RESPUESTA LISTA · INICIANDO VOZ");
-            speakAiReply(reply);
-        } else {
-            aiChatStatus.setText("RESPUESTA LISTA");
-            setAiActivityState("Respuesta lista", false, false);
-        }
-        if (aiSendButton != null) { aiSendButton.setEnabled(true); setAiImageIcon(aiSendButton, R.drawable.ic_send, Color.WHITE); }
+        }, "aitod4s3-chat-stream").start();
     }
 
     private void setAiVoiceMode(boolean enabled) {
@@ -5941,6 +6263,15 @@ public final class MainActivity extends ComponentActivity {
         if (aiChatStatus != null) aiChatStatus.setText("AiTod4S3 ESTÁ HABLANDO");
     }
 
+    private static final class AiThinkingStepUi {
+        LinearLayout row;
+        TextView marker;
+        TextView title;
+        TextView detail;
+        TextView terminal;
+        ProgressBar progress;
+        View connector;
+    }
     private static final class AiChatMessage {
         final String role;
         String content;
@@ -6817,6 +7148,9 @@ public final class MainActivity extends ComponentActivity {
                         showDashboard(dashboardFilter, true);
                         refreshAccountProfile();
                         Toast.makeText(this, "Vínculo con el bot renovado. Tu sesión ToDus se conservó.", Toast.LENGTH_LONG).show();
+                    } else if (pendingAiAfterPairing) {
+                        pendingAiAfterPairing = false;
+                        showAiChat(true);
                     } else {
                         showPhoneStep(true);
                     }
@@ -7391,10 +7725,7 @@ public final class MainActivity extends ComponentActivity {
                     } else if (entitlementChanged && showingPlansPage) {
                         showPlansStep(false);
                     } else if (entitlementChanged && homeTabPageVisible) {
-                        if (showingAiChat && !hasAiPremiumAccess()) {
-                            showHomeSection(false, false);
-                            Toast.makeText(this, "El acceso Premium a AiTod4S3 ya no está activo.", Toast.LENGTH_LONG).show();
-                        } else if (showingAiChat) {
+                        if (showingAiChat) {
                             showAiChat(false);
                         } else {
                             showHomeSection(viewingDownloadsTab, false);

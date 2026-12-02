@@ -15,14 +15,16 @@ def _server():
     return server, thread
 
 
-def _post(server, body, token="mobile-token"):
+def _post(server, body, token="mobile-token", path="/api/app/ai/chat"):
     connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)
-    connection.request(
-        "POST", "/api/app/ai/chat", body=json.dumps(body),
-        headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
-    )
+    headers = {"Content-Type": "application/json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    connection.request("POST", path, body=json.dumps(body), headers=headers)
     response = connection.getresponse()
-    payload = json.loads(response.read().decode("utf-8"))
+    raw = response.read().decode("utf-8")
+    content_type = response.getheader("Content-Type", "")
+    payload = raw if "text/event-stream" in content_type else json.loads(raw)
     status = response.status
     connection.close()
     return status, payload
@@ -44,25 +46,22 @@ def _premium_identity(monkeypatch):
     monkeypatch.setattr(web_store, "_AI_DAILY_GLOBAL_REQUESTS", [])
 
 
-def test_ai_chat_requires_verified_premium_before_upstream(monkeypatch):
+def test_ai_chat_is_available_to_authenticated_free_users(monkeypatch):
     _premium_identity(monkeypatch)
-    monkeypatch.setattr(
-        web_store, "_PROFILE_CHECKER",
-        lambda _uid: {"premium": False, "plan": "free", "expires_at": ""},
-    )
-    called = []
-    monkeypatch.setattr(web_store.urllib.request, "urlopen", lambda *_a, **_k: called.append(True))
-    server, thread = _server()
-    try:
-        status, payload = _post(server, {"messages": [{"role": "user", "content": "Hola"}]})
-        assert status == 403
-        assert payload == {"ok": False, "error": "premium_required"}
-        assert called == []
-    finally:
-        server.shutdown()
-        server.server_close()
-        thread.join(timeout=2)
+    monkeypatch.setattr(web_store, "_PROFILE_CHECKER", lambda _uid: {"premium": False, "plan": "free"})
+    monkeypatch.setenv("IASINCENSURA", "sk-notrack-test-secret-not-for-production")
 
+    class Response:
+        def __enter__(self): return self
+        def __exit__(self, *_args): return False
+        def __iter__(self):
+            yield b'data: {"choices":[{"delta":{"content":"Libre para todos"}}]}\n'
+            yield b'data: [DONE]\n'
+
+    monkeypatch.setattr(web_store.urllib.request, "urlopen", lambda *_a, **_k: Response())
+    payload, status = web_store._dispatch_ai_chat("mobile-token", {"messages": [{"role": "user", "content": "Hola"}]})
+    assert status == 200
+    assert payload == {"ok": True, "reply": "Libre para todos"}
 
 def test_ai_chat_calls_provider_with_server_key_and_text_only_payload(monkeypatch):
     _premium_identity(monkeypatch)
@@ -77,8 +76,10 @@ def test_ai_chat_calls_provider_with_server_key_and_text_only_payload(monkeypatc
         def __exit__(self, *_args):
             return False
 
-        def read(self, _limit):
-            return json.dumps({"choices": [{"message": {"content": "Respuesta de prueba"}}]}).encode()
+        def __iter__(self):
+            yield b'data: {"choices":[{"delta":{"content":"Respuesta "}}]}\n'
+            yield b'data: {"choices":[{"delta":{"content":"de prueba"}}]}\n'
+            yield b'data: [DONE]\n'
 
     def fake_urlopen(request, timeout):
         captured["url"] = request.full_url
@@ -98,7 +99,7 @@ def test_ai_chat_calls_provider_with_server_key_and_text_only_payload(monkeypatc
         assert captured["timeout"] == 35
         assert captured["payload"]["model"] == "notrack-uncensored"
         assert captured["payload"]["max_tokens"] == 320
-        assert captured["payload"]["stream"] is False
+        assert captured["payload"]["stream"] is True
         assert captured["payload"]["messages"][0]["role"] == "system"
         assert "Eres AiTod4S3" in captured["payload"]["messages"][0]["content"]
         assert "Ve directo al punto" in captured["payload"]["messages"][0]["content"]
@@ -117,7 +118,7 @@ def test_ai_chat_refuses_unconfigured_key_and_client_system_prompt(monkeypatch):
     fallback_calls = []
     monkeypatch.setattr(
         web_store, "_notrack_web_chat",
-        lambda prompt: fallback_calls.append(prompt) or "Respuesta de respaldo",
+        lambda prompt, **_kwargs: fallback_calls.append(prompt) or "Respuesta de respaldo",
     )
     server, thread = _server()
     try:
@@ -149,8 +150,9 @@ def test_ai_chat_enforces_daily_user_cap(monkeypatch):
         def __exit__(self, *_args):
             return False
 
-        def read(self, _limit):
-            return json.dumps({"choices": [{"message": {"content": "Respuesta"}}]}).encode()
+        def __iter__(self):
+            yield b'data: {"choices":[{"delta":{"content":"Respuesta"}}]}\n'
+            yield b'data: [DONE]\n'
 
     monkeypatch.setattr(web_store.urllib.request, "urlopen", lambda *_a, **_k: Response())
     request = {"messages": [{"role": "user", "content": "Hola"}]}
@@ -158,6 +160,50 @@ def test_ai_chat_enforces_daily_user_cap(monkeypatch):
     second = web_store._dispatch_ai_chat("mobile-token", request)
     assert first == ({"ok": True, "reply": "Respuesta"}, 200)
     assert second == ({"ok": False, "error": "ai_daily_limit"}, 429)
+
+
+def test_linked_user_receives_real_sse_deltas(monkeypatch):
+    _premium_identity(monkeypatch)
+    monkeypatch.setattr(web_store, "_PROFILE_CHECKER", lambda _uid: {"premium": False, "plan": "free"})
+    monkeypatch.setenv("IASINCENSURA", "sk-notrack-test-secret-not-for-production")
+
+    class Response:
+        def __enter__(self): return self
+        def __exit__(self, *_args): return False
+        def __iter__(self):
+            yield b'data: {"choices":[{"delta":{"content":"Hola "}}]}\n'
+            yield b'data: {"choices":[{"delta":{"content":"vinculada"}}]}\n'
+            yield b'data: [DONE]\n'
+
+    monkeypatch.setattr(web_store.urllib.request, "urlopen", lambda *_a, **_k: Response())
+    server, thread = _server()
+    try:
+        status, raw = _post(server, {"messages": [{"role": "user", "content": "Hola"}]},
+                            path="/api/app/ai/chat/stream")
+        assert status == 200
+        assert '"type":"delta"' in raw
+        assert "Hola " in raw and "vinculada" in raw
+        assert '"type":"done"' in raw
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_unlinked_user_must_pair_before_ai_and_provider_is_not_called(monkeypatch):
+    called = []
+    monkeypatch.setattr(web_store.urllib.request, "urlopen", lambda *_a, **_k: called.append(True))
+    server, thread = _server()
+    try:
+        status, payload = _post(server, {"messages": [{"role": "user", "content": "Hola"}]},
+                                token="", path="/api/app/ai/chat/stream")
+        assert status == 401
+        assert payload == {"ok": False, "error": "unauthorized"}
+        assert not called
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
 
 
 def test_ai_chat_rejects_wrong_provider_key_format(monkeypatch):
@@ -168,7 +214,7 @@ def test_ai_chat_rejects_wrong_provider_key_format(monkeypatch):
     fallback_calls = []
     monkeypatch.setattr(
         web_store, "_notrack_web_chat",
-        lambda prompt: fallback_calls.append(prompt) or "Respuesta de respaldo",
+        lambda prompt, **_kwargs: fallback_calls.append(prompt) or "Respuesta de respaldo",
     )
 
     payload, status = web_store._dispatch_ai_chat(
