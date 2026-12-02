@@ -416,10 +416,6 @@ TODUS_AUTH_FILE = os.getenv("TODUS_AUTH_FILE", str(DATA_DIR / "todus_auth.json")
 TODUS_SENT_MESSAGES_FILE = os.getenv("TODUS_SENT_MESSAGES_FILE", str(DATA_DIR / "todus_sent_messages.json"))
 SYNC_APP_STATE_FILE = os.getenv("SYNC_APP_STATE_FILE", str(DATA_DIR / "sync_app.json"))
 AI_ACCOUNTS_FILE = os.getenv("AI_ACCOUNTS_FILE", str(DATA_DIR / "ai_app_accounts.json"))
-SECONDARY_AI_BOT_STATE_FILE = os.getenv(
-    "SECONDARY_AI_BOT_STATE_FILE", str(DATA_DIR / "secondary_ai_bot_state.json")
-)
-_SECONDARY_AI_BOT_PROCESS = None
 ai_auth.configure_storage(AI_ACCOUNTS_FILE)
 # Telegram Bot API no mantiene una sesión local. La sesión MTProto opcional del proyecto
 # sí puede persistirse aquí para incluirla, cifrada, en la copia de seguridad.
@@ -441,7 +437,6 @@ def telegram_backup_layout() -> BackupLayout:
             "todus_sent_messages.json": TODUS_SENT_MESSAGES_FILE,
             "sync_app.json": SYNC_APP_STATE_FILE,
             "ai_app_accounts.json": AI_ACCOUNTS_FILE,
-            "secondary_ai_bot_state.json": SECONDARY_AI_BOT_STATE_FILE,
         },
     )
 
@@ -8979,44 +8974,6 @@ async def restore_backup_with_retries(
     return (0, 0, False), True
 
 
-def _launch_secondary_ai_process() -> None:
-    """Inicia el bot IA independientemente del ciclo de inicio del bot principal."""
-    global _SECONDARY_AI_BOT_PROCESS
-    try:
-        from secondary_ai_bot import start_secondary_ai_bot
-        _SECONDARY_AI_BOT_PROCESS = start_secondary_ai_bot(
-            SECONDARY_AI_BOT_STATE_FILE, USERS_DATA_FILE
-        )
-        if _SECONDARY_AI_BOT_PROCESS is None:
-            log.error("El proceso del bot IA no se inició; verifica TELEGRAM_AI_BOT_TOKEN.")
-    except Exception:
-        log.exception("No se pudo iniciar el proceso independiente del bot IA")
-
-
-async def _stop_secondary_ai_process_for_restore() -> bool:
-    """Stop the AI process before replacing its on-disk state from a backup."""
-    global _SECONDARY_AI_BOT_PROCESS
-    process = _SECONDARY_AI_BOT_PROCESS
-    if process is None:
-        return False
-    try:
-        if process.poll() is None:
-            try:
-                process.terminate()
-            except ProcessLookupError:
-                pass
-            try:
-                await asyncio.to_thread(process.wait, timeout=10)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                await asyncio.to_thread(process.wait)
-        _SECONDARY_AI_BOT_PROCESS = None
-        return True
-    except Exception:
-        log.exception("No se pudo detener el bot IA antes de restaurar el backup")
-        return False
-
-
 async def post_init(application: Application) -> None:
     loop = asyncio.get_running_loop()
     from web_store import configure_app_backup_notifier, configure_app_task_bridge
@@ -9066,13 +9023,7 @@ async def post_init(application: Application) -> None:
     log.info("Canal público de avisos configurado: %s", PUBLIC_CHANNEL_ID)
 
     # Restaurar datos antes de abrir la sesión MTProto de Telegram.
-    secondary_ai_was_running = bool(_SECONDARY_AI_BOT_PROCESS)
-    secondary_ai_stopped_for_restore = False
     if backup_chat_id:
-        if secondary_ai_was_running:
-            secondary_ai_stopped_for_restore = await _stop_secondary_ai_process_for_restore()
-            if not secondary_ai_stopped_for_restore:
-                raise RuntimeError("No se pudo pausar el bot IA antes de restaurar los usuarios.")
         restore_pointer_exists = (backup_layout.data_dir / ".telegram_backup_message_id").is_file()
         (restored_files, restored_bytes, restore_found), restore_failed = await restore_backup_with_retries(
             application.bot,
@@ -9133,11 +9084,6 @@ async def post_init(application: Application) -> None:
                 should_run=lambda: not application.bot_data.get("telegram_backup_hold", False),
             )
         )
-
-    # La IA se relanza después de restaurar para que cargue los usuarios del JSON
-    # y no escriba su estado previo mientras el backup reemplaza el archivo.
-    if secondary_ai_stopped_for_restore:
-        _launch_secondary_ai_process()
 
     identity = await application.bot.get_me()
     application.bot_data["bot_username"] = identity.username or os.getenv("BOT_USERNAME", "jk_down_bot")
@@ -9767,9 +9713,8 @@ def main() -> None:
     token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip() or TELEGRAM_BOT_TOKEN.strip()
     if not token:
         raise RuntimeError("Falta TELEGRAM_BOT_TOKEN en el entorno o archivo")
-    # El bot IA usa su propio token/proceso: arrancarlo aquí evita que dependa
-    # de que el post_init del bot principal complete todas sus tareas.
-    _launch_secondary_ai_process()
+    # Este servicio ejecuta únicamente el bot principal de Todus.
+    # El bot de IA se ejecuta en su propio repositorio/servicio.
     temp_dir = os.getenv("TMPDIR", "/tmp").strip() or "/tmp"
     Path(temp_dir).mkdir(parents=True, exist_ok=True)
 

@@ -1437,17 +1437,15 @@ def test_personality_instructions_are_applied_by_ai_backend(monkeypatch):
     assert captured["body"]["temperature"] == 0.8
 
 
-def test_secondary_bot_starts_independently_of_primary_post_init():
+def test_primary_service_does_not_launch_secondary_ai_bot():
     import bot as primary
 
     source = Path(primary.__file__).read_text(encoding="utf-8")
     post_init = source[source.index("async def post_init("):source.index("def main()")]
     main = source[source.index("def main()") :]
-    stop_index = post_init.index("_stop_secondary_ai_process_for_restore()")
-    restore_index = post_init.index("await restore_backup_with_retries(")
-    reload_index = post_init.index("_launch_secondary_ai_process()")
-    assert stop_index < restore_index < reload_index
-    launch_index = main.index("_launch_secondary_ai_process()")
-    polling_index = main.index("application.run_polling(")
-    assert launch_index < polling_index
-    assert "SECONDARY_AI_BOT_STATE_FILE, USERS_DATA_FILE" in source
+    assert "_launch_secondary_ai_process()" not in post_init
+    assert "_launch_secondary_ai_process()" not in main
+    assert "secondary_ai_bot" not in source
+    assert "TELEGRAM_AI_BOT_TOKEN" not in source
+    assert "application.add_handler(CommandHandler(\"start\", start_command))" in main
+    assert "application.run_polling(" in main
