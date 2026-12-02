@@ -97,6 +97,9 @@ logging.basicConfig(
     level=os.getenv("LOG_LEVEL", "INFO").upper(),
     format="%(asctime)s %(levelname)s %(name)s %(message)s",
 )
+# HTTPX incluye la URL del Bot API en sus logs INFO; esa URL contiene el token.
+# Mantener advertencias y errores, pero no registrar cada respuesta 200 con el secreto.
+logging.getLogger("httpx").setLevel(logging.WARNING)
 log = logging.getLogger("jk-telegram-bot")
 
 REDIRECT_STATUSES = {301, 302, 303, 307, 308}
