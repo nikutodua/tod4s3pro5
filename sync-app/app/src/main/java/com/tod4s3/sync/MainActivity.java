@@ -5934,7 +5934,7 @@ public final class MainActivity extends ComponentActivity {
         final int accessGeneration = appAccessGeneration;
         final int requestGeneration = ++aiRequestGeneration;
         JSONArray messages = new JSONArray();
-        int contextEnd = aiChatMessages.size() - 1; // Omitir la burbuja asistente vacía que recibirá los deltas.
+        int contextEnd = aiChatMessages.size() - 2; // Excluir la burbuja asistente vacía que recibirá los deltas.
         int from = Math.max(0, contextEnd - 12);
         int totalChars = 0;
         int safeFrom = contextEnd + 1;
@@ -7033,7 +7033,7 @@ public final class MainActivity extends ComponentActivity {
         boolean aiPage = showingAiChat;
         if (!aiPage) {
             appScroll.setFillViewport(false);
-            appScroll.setPadding(0, 0, 0, dp(120));
+            appScroll.setPadding(0, 0, 0, showingLaunchSelector ? 0 : dp(120));
         }
         homeTabPageVisible = false;
         showingAiChat = aiPage;

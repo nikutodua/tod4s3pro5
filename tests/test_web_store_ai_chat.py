@@ -102,6 +102,21 @@ def test_ai_chat_rejects_client_system_prompt_before_calling_notrack(monkeypatch
         thread.join(timeout=2)
 
 
+def test_ai_chat_rejects_empty_assistant_placeholder_before_calling_notrack(monkeypatch):
+    _premium_identity(monkeypatch)
+    called = []
+    monkeypatch.setattr(web_store, "_notrack_web_chat", lambda *_args, **_kwargs: called.append(True))
+
+    payload, status = web_store._dispatch_ai_chat("mobile-token", {"messages": [
+        {"role": "user", "content": "Pregunta"},
+        {"role": "assistant", "content": ""},
+    ]})
+
+    assert status == 400
+    assert payload == {"ok": False, "error": "invalid_messages"}
+    assert not called
+
+
 def test_ai_chat_enforces_daily_user_cap(monkeypatch):
     _premium_identity(monkeypatch)
     monkeypatch.setenv("IASINCENSURA_USER_DAILY_LIMIT", "1")
