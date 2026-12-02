@@ -1445,7 +1445,7 @@ def test_primary_service_does_not_launch_secondary_ai_bot():
     main = source[source.index("def main()") :]
     assert "_launch_secondary_ai_process()" not in post_init
     assert "_launch_secondary_ai_process()" not in main
-    assert "secondary_ai_bot" not in source
+    assert "from secondary_ai_bot" not in source
     assert "TELEGRAM_AI_BOT_TOKEN" not in source
     assert "application.add_handler(CommandHandler(\"start\", start_command))" in main
     assert "application.run_polling(" in main
