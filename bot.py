@@ -1628,7 +1628,7 @@ def clear_all_task_history_if_unchanged(expected_data: dict[str, list[dict]]) ->
 
 
 def expire_cloud_files() -> int:
-    """Borra de ToDus los enlaces vencidos y conserva el registro como expirado."""
+    """Expira enlaces caducados sin invocar el endpoint S3 de vídeo ya retirado."""
     with _HISTORY_LOCK:
         data = _load_json(HISTORY_DATA_FILE)
         now = datetime.now(timezone.utc)
@@ -1648,6 +1648,20 @@ def expire_cloud_files() -> int:
                 urls = entry.get("urls", []) if isinstance(entry.get("urls"), list) else []
                 success = True
                 for url in urls:
+                    try:
+                        parsed = urlsplit(url) if isinstance(url, str) else None
+                    except ValueError:
+                        parsed = None
+                    if (
+                        parsed is not None
+                        and parsed.scheme.lower() == "https"
+                        and parsed.hostname == urlsplit(TODUS_S3_BASE_URL).hostname
+                        and DELIVERY_MODE != "cloud"
+                    ):
+                        # No se usa almacenamiento S3 en el modo actual ToDus/chat.
+                        # Los enlaces históricos se vencen localmente para no llamar
+                        # a un backend antiguo que ya no admite DELETE.
+                        continue
                     try:
                         delete_from_todus_s3(url)
                     except Exception as exc:

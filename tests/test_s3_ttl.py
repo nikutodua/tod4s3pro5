@@ -28,7 +28,8 @@ def test_cloud_expiration_deletes_s3_objects_after_the_saved_expiry():
     }
     history = {"1": [entry]}
 
-    with patch.object(bot, "_load_json", return_value=history), \
+    with patch.object(bot, "DELIVERY_MODE", "cloud"), \
+         patch.object(bot, "_load_json", return_value=history), \
          patch.object(bot, "delete_from_todus_s3") as delete_file, \
          patch.object(bot, "_save_json") as save_history:
         deleted = bot.expire_cloud_files()
@@ -38,6 +39,30 @@ def test_cloud_expiration_deletes_s3_objects_after_the_saved_expiry():
     assert entry["urls"] == []
     assert entry.get("cloud_expired_at")
     save_history.assert_called_once()
+
+
+def test_cloud_expiration_skips_retired_legacy_video_endpoint():
+    legacy_url = (
+        "https://s3.todus.cu/todus/video/2026-11-18/574/"
+        "574dceeb79c1be74b5d888c711aa0b31dc1d9ea9c9722137fcced94c4901e673"
+    )
+    prior_stream_url = "https://s3.todus.cu/stream/users/df/574/old_file.bin"
+    entry = {
+        "expires_at": (datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat(),
+        "urls": [legacy_url, prior_stream_url],
+    }
+    history = {"574": [entry]}
+
+    with patch.object(bot, "_load_json", return_value=history), \
+         patch.object(bot, "delete_from_todus_s3") as delete_file, \
+         patch.object(bot, "_save_json") as save_history:
+        expired = bot.expire_cloud_files()
+
+    assert expired == 2
+    delete_file.assert_not_called()
+    assert entry["urls"] == []
+    assert entry.get("cloud_expired_at")
+    save_history.assert_called_once_with(bot.HISTORY_DATA_FILE, history)
 
 
 class CloudExpirationMonitorTests(IsolatedAsyncioTestCase):
