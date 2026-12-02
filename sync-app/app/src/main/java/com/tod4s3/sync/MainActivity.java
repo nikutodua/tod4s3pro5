@@ -1500,7 +1500,6 @@ public final class MainActivity extends ComponentActivity {
         page.setOrientation(LinearLayout.VERTICAL);
         page.setGravity(Gravity.CENTER_HORIZONTAL);
         page.setPadding(dp(22), dp(26), dp(22), dp(20));
-        page.setMinimumHeight(getResources().getDisplayMetrics().heightPixels - dp(70));
         page.setBackground(themedBackground());
         FrameLayout logoShell = new FrameLayout(this);
         logoShell.setBackground(gradientRect(new int[]{Color.rgb(29, 45, 62), Color.rgb(19, 27, 42)}, 27, Color.rgb(70, 94, 119)));
@@ -1525,6 +1524,10 @@ public final class MainActivity extends ComponentActivity {
                 this::enterSyncFromSelector), margin(0, 18, 0, 0));
         View spacer = new View(this);
         page.addView(spacer, new LinearLayout.LayoutParams(1, 0, 1f));
+        TextView selectorFooter = bodyText("Puedes cambiar de opción más tarde");
+        selectorFooter.setGravity(Gravity.CENTER);
+        selectorFooter.setTextSize(12);
+        page.addView(selectorFooter, margin(0, 0, 0, 12));
         LinearLayout dock = new LinearLayout(this);
         dock.setGravity(Gravity.CENTER);
         dock.setPadding(dp(8), dp(7), dp(8), dp(7));
@@ -5935,7 +5938,7 @@ public final class MainActivity extends ComponentActivity {
         final int requestGeneration = ++aiRequestGeneration;
         JSONArray messages = new JSONArray();
         int contextEnd = aiChatMessages.size() - 2; // Excluir la burbuja asistente vacía que recibirá los deltas.
-        int from = Math.max(0, contextEnd - 12);
+        int from = Math.max(0, contextEnd - 11); // Índices inclusivos: máximo 12 mensajes, límite del backend.
         int totalChars = 0;
         int safeFrom = contextEnd + 1;
         int maxContextChars = 7800;
@@ -6025,7 +6028,10 @@ public final class MainActivity extends ComponentActivity {
                 String raw = e.getMessage() == null ? "" : e.getMessage();
                 if (raw.contains("ai_rate_limited") || raw.contains("ai_busy")) failure = "Hay muchas consultas en este momento. Espera un poco y vuelve a intentarlo.";
                 else if (raw.contains("ai_credits_exhausted") || raw.contains("ai_payment_required")) failure = "El servicio de IA está temporalmente sin saldo. Inténtalo más tarde.";
-                else if (raw.contains("ai_provider_daily_cap")) failure = "El servicio de IA alcanzó su límite diario. Inténtalo más tarde.";
+                else if (raw.contains("ai_provider_daily_cap") || raw.contains("ai_daily_limit")
+                        || raw.contains("ai_service_daily_limit")) failure = "La IA alcanzó su límite diario. Inténtalo más tarde.";
+                else if (raw.contains("invalid_messages") || raw.contains("conversation_too_long"))
+                    failure = "No se pudo procesar el historial del chat. Cierra y vuelve a abrir AiTod4S3 e inténtalo de nuevo.";
                 else if (raw.contains("ai_notrack_unavailable") || raw.contains("ai_fallback_unavailable")) failure = "El chat NoTrack de AiTod4S3 no responde ahora. Inténtalo más tarde.";
                 else if (raw.contains("ai_unavailable") || raw.contains("ai_invalid_response") || raw.contains("HTTP 502") || raw.contains("HTTP 503")) failure = "El servicio de IA no responde ahora. Espera un momento y vuelve a intentarlo.";
                 else if (raw.contains("HTTP 401")) failure = "La sesión venció. Vuelve a vincular la aplicación desde el bot.";
@@ -7032,7 +7038,7 @@ public final class MainActivity extends ComponentActivity {
     private void showPage(LinearLayout page, boolean animated) {
         boolean aiPage = showingAiChat;
         if (!aiPage) {
-            appScroll.setFillViewport(false);
+            appScroll.setFillViewport(showingLaunchSelector);
             appScroll.setPadding(0, 0, 0, showingLaunchSelector ? 0 : dp(120));
         }
         homeTabPageVisible = false;
@@ -7065,7 +7071,7 @@ public final class MainActivity extends ComponentActivity {
         if (aiPage) {
             appRoot.addView(page, new FrameLayout.LayoutParams(-1, -1));
         } else {
-            appScroll.addView(page, new FrameLayout.LayoutParams(-1, -2));
+            appScroll.addView(page, new FrameLayout.LayoutParams(-1, showingLaunchSelector ? -1 : -2));
         }
         if (animated) {
             page.animate().alpha(1f).translationY(0f).setDuration(180)
