@@ -33,7 +33,7 @@ def test_app_update_blocks_panel_shows_device_reason_version_and_unban(monkeypat
     assert "no vinculado" in text
     assert "d" * 64 in text
     flattened = " ".join(text.split())
-    assert bot.sc("motivo") in flattened
+    assert "motivo" in flattened.casefold()
     assert bot.sc("requerida") in flattened
     assert "4.2.1" in text and "108" in text
     assert "admin:updateban:u:ban-abc123:0" in _callback_data(keyboard)
@@ -143,7 +143,7 @@ def test_notifier_sends_to_every_admin_from_web_thread_and_keeps_unlinked_device
         assert "4.2.1" in item["text"]
         assert "108" in item["text"]
         flattened = " ".join(item["text"].split())
-        assert bot.sc("motivo") in flattened
+        assert "motivo" in flattened.casefold()
         assert bot.sc("requerida") in flattened
         assert "d" * 64 in item["text"]
         assert bot.sc("no vinculado") in item["text"]

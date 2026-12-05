@@ -49,9 +49,9 @@ def test_welcome_places_free_plan_and_consumption_before_identity_and_escapes_ht
 
     assert text.index(bot.sc("Plan activo")) < text.index(bot.sc("Consumo gratis (24 h):"))
     assert text.index(bot.sc("Consumo gratis (24 h):")) < text.index(bot.sc("Nombre:"))
-    assert "300 ᴍʙ / 600 ᴍʙ" in text
+    assert "300 MB / 600 MB" in text
     assert bot.sc("Paquetes sin vencer") in text
-    assert "&lt;ᴀɴᴀ &amp; ᴄᴏ&gt;" in text
+    assert "&lt;Ana &amp; Co&gt;" in text
     assert "<Ana & Co>" not in text
     assert "<code>123</code>" in text
 
@@ -78,8 +78,8 @@ def test_premium_plan_screen_reports_unlimited_usage_and_keeps_offers_and_packag
     assert bot.sc("0.25 GB") in text
     for offer in ("15 días · 250 CUP", "20 días · 300 CUP", "30 días · 500 CUP"):
         assert bot.sc(offer) in text
-    assert "500 ᴍʙ — 5$" in text
-    assert "20 ɢʙ — 200$" in text
+    assert "500 MB — 5$" in text
+    assert "20 GB — 200$" in text
     assert "<code>https://t.me/jk_bot?start=ref_456</code>" in text
     callbacks = [
         button.callback_data
@@ -119,8 +119,8 @@ def test_creator_welcome_keeps_unlimited_plan_and_creator_credit(monkeypatch, tm
     assert bot.sc("Plan activo") in text
     assert bot.sc("Plan Creador · ∞ GB") in text
     assert bot.sc("Transferido:") in text
-    assert "ᴄʀᴇᴀᴅᴏʀ · ∞ ɢʙ" in text
-    assert text.endswith("\n\nɴɪᴋᴜ_ʙʟᴀᴅᴇꫂꤪꤨᴼᶠᶜ")
+    assert "Creador · ∞ GB" in text
+    assert text.endswith("\n\nTodusS3")
 
 
 def test_main_menu_groups_actions_for_mobile_without_changing_callbacks(monkeypatch, tmp_path):
@@ -138,7 +138,7 @@ def test_main_menu_groups_actions_for_mobile_without_changing_callbacks(monkeypa
         ["balance"],
         ["open_queue", "open_history"],
         ["my_quota", "top:users"],
-        ["help:0", "support"],
+        ["store:open", "support"],
         ["service_info"],
     ]
 
@@ -152,5 +152,7 @@ def test_main_menu_groups_premium_and_creator_controls_only_for_owner(monkeypatc
         for row in keyboard.inline_keyboard
     ]
 
-    assert callbacks_by_row[1] == ["app:pair", "premium:tools"]
+    assert callbacks_by_row[1] == ["app:pair"]
+    assert not any(callback == "app:send_update" or callback.startswith("premium:")
+                   for row in callbacks_by_row for callback in row)
     assert callbacks_by_row[-1] == ["service_info", "admin:open"]

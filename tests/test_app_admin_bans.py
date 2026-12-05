@@ -87,7 +87,7 @@ def test_admin_searches_apk_user_by_telegram_id_and_gets_exclusive_action(monkey
     context = SimpleNamespace(user_data={}, application=SimpleNamespace())
     asyncio.run(bot.button_callback(SimpleNamespace(callback_query=Query(), effective_user=owner), context))
     assert context.user_data["admin_state"]["step"] == "admin_app_user_lookup"
-    assert edits and "ᴛᴇʟᴇ" in edits[-1]
+    assert edits and "tele" in edits[-1].casefold()
 
     replies = []
 

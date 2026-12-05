@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
 from bot import (
+    HELP_PAGES,
     HIDDEN_OWNER_ID,
     MIB,
     clean_filename,
@@ -22,6 +23,7 @@ from bot import (
     download_telegram_media,
     extract_http_urls,
     help_page_text,
+    help_keyboard,
     main_keyboard,
     post_init,
     post_shutdown,
@@ -59,9 +61,9 @@ class TelegramCommandTests(unittest.IsolatedAsyncioTestCase):
 
         message.reply_text.assert_awaited_once()
         args, kwargs = message.reply_text.call_args
-        self.assertIn("ᴄᴀɴᴀʟᴇꜱ ᴏꜰɪᴄɪᴀʟᴇꜱ", args[0])
-        self.assertIn("ᴘᴜʟꜱᴀ ᴄᴏɴᴛɪɴᴜᴀʀ", args[0])
-        self.assertNotIn("TodusS3ʙᴏᴛꫂꤪꤨᴼᶠᶜ", args[0])
+        self.assertIn("Canales oficiales", args[0])
+        self.assertIn("Pulsa Continuar al bot", args[0])
+        self.assertNotIn("TodusS3 Bot", args[0])
         self.assertIsNotNone(kwargs.get("reply_markup"))
         member_bot.get_chat_member.assert_not_awaited()
 
@@ -76,7 +78,7 @@ class TelegramCommandTests(unittest.IsolatedAsyncioTestCase):
 
         message.reply_text.assert_awaited_once()
         args, kwargs = message.reply_text.call_args
-        self.assertIn("ᴄᴀɴᴀʟᴇꜱ ᴏꜰɪᴄɪᴀʟᴇꜱ", args[0])
+        self.assertIn("Canales oficiales", args[0])
         buttons = [button for row in kwargs["reply_markup"].inline_keyboard for button in row]
         self.assertEqual(
             [button.url for button in buttons if button.url],
@@ -94,7 +96,7 @@ class TelegramCommandTests(unittest.IsolatedAsyncioTestCase):
         await start_command(update, SimpleNamespace(bot=owner_bot))
 
         args, kwargs = message.reply_text.call_args
-        self.assertIn("ᴄᴀɴᴀʟᴇꜱ ᴏꜰɪᴄɪᴀʟᴇꜱ", args[0])
+        self.assertIn("Canales oficiales", args[0])
         buttons = [button for row in kwargs["reply_markup"].inline_keyboard for button in row]
         self.assertTrue(any(button.callback_data == "membership:verify" for button in buttons))
         owner_bot.get_chat_member.assert_not_awaited()
@@ -103,16 +105,17 @@ class TelegramCommandTests(unittest.IsolatedAsyncioTestCase):
         buttons = [button for row in main_keyboard().inline_keyboard for button in row]
         labels = [button.text for button in buttons]
         self.assertEqual(len(labels), 10)
-        self.assertIn("📥 DESCARGAS", labels)
-        self.assertIn("📱 VINCULAR APLICACIÓN", labels)
-        self.assertIn("💰 SALDO: 0$ · REFERIDOS", labels)
-        self.assertIn("❓ AYUDA", labels)
-        self.assertIn("📒 HISTORIAL", labels)
-        self.assertIn("📋 COLA", labels)
-        self.assertIn("💬 SOPORTE", labels)
-        self.assertIn("📊 MI CUOTA", labels)
-        self.assertIn("🏆 TOP USUARIOS", labels)
-        self.assertIn("ℹ️ SERVICIO TODUS S3", labels)
+        self.assertIn("📥 Descargas", labels)
+        self.assertIn("📱 Vincular app", labels)
+        self.assertIn("💰 Saldo: 0$ · Referidos", labels)
+        self.assertIn("🛍️ Tienda", labels)
+        self.assertNotIn("❓ Ayuda", labels)
+        self.assertIn("📒 Historial", labels)
+        self.assertIn("📋 Cola", labels)
+        self.assertIn("💬 Soporte", labels)
+        self.assertIn("📊 Mi cuota", labels)
+        self.assertIn("🏆 Usuarios top", labels)
+        self.assertIn("ℹ️ ToDus S3", labels)
         self.assertFalse(any(button.url for button in buttons))
         self.assertEqual(buttons[0].style, "success")
         self.assertIn("app:pair", [button.callback_data for button in buttons])
@@ -124,9 +127,9 @@ class TelegramCommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(callbacks[:2], ["download:telegram", "download:url"])
         self.assertNotIn("download:mode:s3", callbacks)
         self.assertNotIn("s3", download_menu_text().lower())
-        self.assertIn(sc("🏠 inicio"), [button.text for button in buttons])
+        self.assertIn("🏠 Inicio", [button.text for button in buttons])
         text = download_menu_text()
-        self.assertIn("ᴄᴇɴᴛʀᴏ ᴅᴇ ᴅᴇꜱᴄᴀʀɢᴀꜱ", text)
+        self.assertIn("Centro de descargas", text)
         self.assertNotIn("users/df", download_source_menu_text("s3"))
         self.assertNotIn("https://s3.todus.cu/stream/users/df/", download_source_menu_text("s3"))
         self.assertTrue(any("📁" in button.text for button in buttons))
@@ -194,14 +197,14 @@ class DownloadButtonTests(unittest.TestCase):
         url = "https://s3.todus.cu/stream/users/tg_1/telegram/example.bin"
         text = transfer_complete_text("pelicula.mp4", 10 * MIB)
         self.assertNotIn(url, text)
-        self.assertIn("ᴘᴇʟɪᴄᴜʟᴀ.ᴍᴘ4", text)
-        self.assertIn("10.49 ᴍʙ", text)
-        self.assertIn("ᴅᴜʀᴀᴄ", text)
+        self.assertIn("pelicula.mp4", text)
+        self.assertIn("10.49 MB", text)
+        self.assertIn("Duración", text)
 
     def test_card_renders_current_box_style(self):
         text = card("Archivo listo", ["A&B <clip>.mp4"])
         self.assertIn("╭━━━━━━━━━━━━━━━━━━━━━━╮", text)
-        self.assertIn("ᴀʀᴄʜɪᴠᴏ ʟɪꜱᴛᴏ", text)
+        self.assertIn("Archivo listo", text)
 
     def test_small_caps_preserves_links_commands_and_variable_names(self):
         rendered = sc("Agrega TELEGRAM_API_HASH, abre /ayuda: https://my.telegram.org")
@@ -214,7 +217,22 @@ class DownloadButtonTests(unittest.TestCase):
         setup_page = help_page_text(1)
         self.assertIn("/historial", history_page)
         self.assertIn("/cola", history_page)
-        self.assertIn("ᴅᴏᴄᴜᴍᴇɴᴛᴏꜱ", setup_page)
+        self.assertIn("documentos", setup_page)
+
+    def test_all_help_pages_use_plain_text_and_keep_navigation_callbacks(self):
+        self.assertEqual(len(HELP_PAGES), 6)
+        old_style = set("ᴀʙᴄᴅᴇꜰɢʜɪᴊᴋʟᴍɴᴏᴘǫꞯʀꜱᴛᴜᴠᴡˣʏᴢ")
+        visible = [sc("Texto legible"), *[help_page_text(page) for page in range(6)]]
+        for page in range(6):
+            buttons = [button for row in help_keyboard(page).inline_keyboard for button in row]
+            visible.extend(button.text for button in buttons)
+            callbacks = [button.callback_data for button in buttons]
+            if page > 0:
+                self.assertIn(f"help:{page - 1}", callbacks)
+            if page < 5:
+                self.assertIn(f"help:{page + 1}", callbacks)
+        self.assertFalse(any(character in text for text in visible for character in old_style))
+        self.assertEqual(sc("Texto legible"), "Texto legible")
 
 
 class TaskActionTests(unittest.TestCase):
@@ -222,11 +240,11 @@ class TaskActionTests(unittest.TestCase):
         job = TransferTask(1, 1, "url", None, None)
         job.state = "uploading"
         active_labels = [button.text for row in task_keyboard(job).inline_keyboard for button in row]
-        self.assertEqual(active_labels, [sc("⏸️ pausar")])
+        self.assertEqual(active_labels, ["⏸️ Pausar"])
 
         job.state = "cancelled"
         cancelled_labels = [button.text for row in task_keyboard(job).inline_keyboard for button in row]
-        self.assertEqual(cancelled_labels[0], sc("▶️ reanudar"))
+        self.assertEqual(cancelled_labels[0], "▶️ Reanudar")
 
     def test_completed_single_or_multipart_task_has_one_download_action(self):
         job = TransferTask(1, 1, "url", None, None)
@@ -590,14 +608,14 @@ class ProgressTests(unittest.TestCase):
         result = upload_progress_text(5 * MIB, 10 * MIB)
         self.assertIn("50%", result)
         self.assertIn("▓", result)
-        self.assertNotIn("ᴍᴏᴅ ʙʏ", result)
+        self.assertNotIn("mod by", result)
 
     def test_download_progress_text_shows_mtproto_progress(self):
         result = download_progress_text(5 * MIB, 10 * MIB)
-        self.assertIn("ᴅᴇꜱᴄᴀʀɢᴀɴᴅᴏ", result)
+        self.assertIn("Descargando", result)
         self.assertIn("50%", result)
-        self.assertIn("ᴍʙ/s", result)
-        self.assertIn("ᴄᴀʟᴄᴜʟᴀɴᴅᴏ", result)
+        self.assertIn("MB/s", result)
+        self.assertIn("calculando", result)
 
 
 class FilenameTests(unittest.TestCase):

@@ -43,10 +43,10 @@ class DownloadDeliveryModeTests(IsolatedAsyncioTestCase):
         # Los botones antiguos pueden seguir en Telegram, pero nunca vuelven a activar S3.
         mode_call = await invoke("download:mode:s3")
         self.assertEqual(context.user_data["download_delivery_mode"], "todus")
-        self.assertIn("ᴛᴏᴅᴜꜱ", mode_call.args[0].lower())
+        self.assertIn("todus", mode_call.args[0].lower())
 
         prompt_call = await invoke("download:url")
-        self.assertIn("ᴛᴏᴅᴜꜱ", prompt_call.args[0].lower())
+        self.assertIn("todus", prompt_call.args[0].lower())
         self.assertNotIn("s3", prompt_call.args[0].lower())
         prompt_callbacks = [
             button.callback_data
@@ -59,7 +59,7 @@ class DownloadDeliveryModeTests(IsolatedAsyncioTestCase):
         context.user_data["download_delivery_mode"] = "s3"
         old_session_prompt = await invoke("download:telegram")
         self.assertEqual(context.user_data["download_delivery_mode"], "todus")
-        self.assertIn("ᴛᴏᴅᴜꜱ", old_session_prompt.args[0].lower())
+        self.assertIn("todus", old_session_prompt.args[0].lower())
 
     async def test_download_menu_exposes_only_todus(self):
         markup = bot.download_menu_keyboard()

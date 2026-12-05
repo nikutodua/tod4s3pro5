@@ -65,9 +65,9 @@ class AdminRegisteredUsersButtonTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsInstance(caption, str)
         caption_units = len(caption.encode("utf-16-le")) // 2
         self.assertLessEqual(caption_units, 1024, "Telegram photo captions cannot exceed 1024 UTF-16 units")
-        self.assertIn("ᴜꜱᴇʀ 1", caption)
-        self.assertIn("ᴜꜱᴇʀ 3", caption)
-        self.assertNotIn("ᴜꜱᴇʀ 4", caption)
+        self.assertIn("Usuario 1", caption)
+        self.assertIn("Usuario 3", caption)
+        self.assertNotIn("Usuario 4", caption)
         self.assertNotIn("<b>", caption)
         self.assertNotIn("{mono:", caption)
         self.assertEqual(query.answer.await_count, 1)

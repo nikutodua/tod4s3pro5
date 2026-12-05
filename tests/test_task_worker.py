@@ -85,4 +85,4 @@ def test_shutdown_marks_queued_tasks_as_interrupted():
     assert job.state == "error"
     assert "Vuelve a enviar el enlace" in (job.error or "")
     assert len(status_message.edits) == 1
-    assert "ᴠᴜᴇʟᴠᴇ ᴀ ᴇɴᴠɪᴀʀ" in status_message.edits[0][0]
+    assert "Vuelve a enviar" in status_message.edits[0][0]

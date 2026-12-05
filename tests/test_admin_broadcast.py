@@ -209,3 +209,56 @@ def test_channel_only_broadcast_does_not_fetch_or_message_registered_users(monke
     assert result == (0, 0, 0, True)
     assert len(calls) == 1
     assert calls[0]["chat_id"] == bot.GLOBAL_BROADCAST_CHANNEL
+
+
+def test_delegated_admin_can_manage_store_and_delete_apk_announcement(monkeypatch):
+    class FakeQuery:
+        def __init__(self, data):
+            self.data = data
+            self.answers = []
+            self.edits = []
+            self.message = SimpleNamespace(edit_text=self._edit_text)
+
+        async def answer(self, *args, **kwargs):
+            self.answers.append((args, kwargs))
+
+        async def _edit_text(self, text, **kwargs):
+            self.edits.append((text, kwargs))
+
+    async def run_action(callback_data):
+        query = FakeQuery(callback_data)
+        context = SimpleNamespace(
+            user_data={}, bot=SimpleNamespace(),
+            application=SimpleNamespace(bot_data={}),
+        )
+        update = SimpleNamespace(
+            callback_query=query,
+            effective_user=SimpleNamespace(id=12345),
+            effective_chat=SimpleNamespace(type="private"),
+        )
+        await bot.button_callback(update, context)
+        return query, context
+
+    monkeypatch.setattr(bot, "is_private_update", lambda _update: True)
+    monkeypatch.setattr(bot, "is_user_blocked", lambda _user_id: False)
+    monkeypatch.setattr(bot, "register_user", lambda _user: None)
+    monkeypatch.setattr(bot, "is_admin", lambda _user_id: True)
+    monkeypatch.setattr(bot, "is_owner", lambda _user_id: False)
+    async def membership_ok(*_args, **_kwargs):
+        return True
+    monkeypatch.setattr(bot, "user_has_required_memberships", membership_ok)
+
+    add_query, add_context = asyncio.run(run_action("admin:store:add"))
+    assert add_context.user_data["admin_state"] == {"step": "store_file"}
+    assert not any("solo para" in str(answer).lower() for answer in add_query.answers)
+
+    monkeypatch.setattr(bot, "store_archive_product", lambda product_id: product_id == "f123456789ab")
+    monkeypatch.setattr(bot, "store_admin_products_keyboard", lambda: bot.InlineKeyboardMarkup([]))
+    remove_query, _ = asyncio.run(run_action("admin:store:archive:f123456789ab"))
+    assert not any("sin acceso" in str(answer).lower() for answer in remove_query.answers)
+    assert any("Producto retirado" in str(answer) for answer in remove_query.answers)
+
+    monkeypatch.setattr(bot.sync_api, "delete_app_announcement", lambda _announcement_id: True)
+    monkeypatch.setattr(bot.sync_api, "app_announcements_for_admin", lambda: [])
+    delete_query, _ = asyncio.run(run_action("admin:apk_delete:apk_abcdefgh"))
+    assert any("Anuncio eliminado" in str(answer) for answer in delete_query.answers)

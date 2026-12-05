@@ -84,10 +84,10 @@ def test_bounded_http_reader_collects_all_chunks_and_enforces_limit():
 def test_release_caption_is_short_styled_and_contains_no_links_or_support_steps():
     caption = bot.app_release_caption("1.5.34")
     assert "1.5.34" in caption
-    assert "📲 NUEVA ACTUALIZACIÓN DISPONIBLE" in caption
+    assert "📲 Nueva actualización disponible" in caption
     assert "Tod4S3 Sync · v1.5.34" in caption
     assert "Pulsa el APK adjunto para descargarlo" in caption
-    assert "no desinstales la app" in caption
+    assert "no desinstales la app" in caption.casefold()
     assert len(caption) < 250
     assert "github" not in caption.casefold()
     assert "http://" not in caption.casefold()

@@ -41,7 +41,6 @@ from bot import (
     is_user_blocked,
     plans_keyboard,
     plans_text,
-    premium_tools_keyboard,
     purchase_data_package,
     quota_exhausted_text,
     quota_lines,
@@ -639,26 +638,26 @@ class RequestedFeatureTests(unittest.TestCase):
         self.assertTrue(any(button.copy_text and "ref_123" in button.copy_text.text for button in buttons))
         self.assertTrue(any(button.url and "t.me/share/url" in button.url for button in buttons))
         self.assertIn("5$", plans_text(123, "jk_bot"))
-        self.assertIn("500 ᴍʙ — 5$", plans_text(123, "jk_bot"))
-        self.assertIn("20 ɢʙ — 200$", plans_text(123, "jk_bot"))
+        self.assertIn("500 MB — 5$", plans_text(123, "jk_bot"))
+        self.assertIn("20 GB — 200$", plans_text(123, "jk_bot"))
         self.assertIn("ref_123", plans_text(123, "jk_bot"))
         plan_copy = plans_text(123, "jk_bot")
-        self.assertIn("ɢʀᴀᴛɪꜱ", plan_copy)
-        self.assertIn("ʏ 5$", plan_copy)
+        self.assertIn("gratis", plan_copy)
+        self.assertIn("y 5$", plan_copy)
         creator_packages = [button for button in all_buttons(plans_keyboard(HIDDEN_OWNER_ID))
                             if button.callback_data and button.callback_data.startswith("data_package:")]
         self.assertEqual(creator_packages, [])
-        self.assertIn("∞ ɢʙ", plans_text(HIDDEN_OWNER_ID))
-        self.assertIn("ɴᴇᴄᴇꜱɪᴛᴀ ᴄᴏᴍᴘʀᴀʀ", plans_text(HIDDEN_OWNER_ID))
+        self.assertIn("∞ GB", plans_text(HIDDEN_OWNER_ID))
+        self.assertIn("necesita comprar", plans_text(HIDDEN_OWNER_ID))
 
     def test_referral_link_uses_valid_html_code_markup(self):
         text = plans_text(123, "jk_bot")
         self.assertIn("<code>https://t.me/jk_bot?start=ref_123</code>", text)
-        self.assertNotIn("<ᴄᴏᴅᴇ>", text)
+        self.assertNotIn("<pre>", text)
 
-    def test_bot_start_uses_original_welcome_photo_without_caption(self):
+    def test_bot_start_uses_restored_welcome_photo_without_caption(self):
         import bot
-        self.assertEqual(bot.WELCOME_IMAGE_PATH.name, "IMG_20261102_161854_801.jpg")
+        self.assertEqual(bot.WELCOME_IMAGE_PATH.name, "IMG_20261102_161854_801.png")
         self.assertTrue(bot.WELCOME_IMAGE_PATH.is_file())
         source = (Path(__file__).resolve().parents[1] / "bot.py").read_text()
         sender = source.split("async def send_welcome_message", 1)[1].split("async def edit_welcome_message", 1)[0]
@@ -703,7 +702,7 @@ class RequestedFeatureTests(unittest.TestCase):
 
     def test_docker_image_contains_configured_welcome_photo(self):
         dockerfile = (Path(__file__).resolve().parents[1] / "Dockerfile").read_text()
-        self.assertIn("IMG_20261102_161854_801.jpg", dockerfile)
+        self.assertIn("IMG_20261102_161854_801.png", dockerfile)
 
     def test_referral_adds_five_to_inviter_only_once(self):
         import bot
@@ -744,8 +743,8 @@ class RequestedFeatureTests(unittest.TestCase):
         buttons = all_buttons(quota_exhausted_keyboard())
         self.assertIn("balance", [button.callback_data for button in buttons])
         self.assertIn("my_quota", [button.callback_data for button in buttons])
-        self.assertIn("ᴘᴀꞯᴜᴇᴛᴇ ᴅᴇ", quota_exhausted_text())
-        self.assertNotIn("ʀᴇɪɴɪᴄɪᴀ", quota_exhausted_text())
+        self.assertIn("paquete de", quota_exhausted_text())
+        self.assertNotIn("reinicia", quota_exhausted_text())
 
     def test_package_purchase_spends_referral_balance_and_adds_non_expiring_quota(self):
         import bot
@@ -798,7 +797,7 @@ class RequestedFeatureTests(unittest.TestCase):
         self.assertEqual(one.inline_keyboard[0][0].style, "success")
         many = channel_download_keyboard(["https://files.example/1", "https://files.example/2"])
         self.assertEqual(len(many.inline_keyboard), 2)
-        self.assertIn("ᴘᴀʀᴛᴇ", many.inline_keyboard[1][0].text)
+        self.assertIn("parte", many.inline_keyboard[1][0].text)
 
     def test_download_menu_exposes_todus_only(self):
         markup = download_menu_keyboard()
@@ -832,10 +831,10 @@ class RequestedFeatureTests(unittest.TestCase):
         self.assertNotIn("s3", source_text)
         self.assertNotIn("s3", prompt_text)
         for text in (prompt_text,):
-            self.assertIn("ᴘᴜ́ʙʟɪᴄᴏ", text)
-            self.assertIn("ᴠɪᴅᴇᴏ", text)
-            self.assertIn("ᴜʀʟ ᴅɪʀᴇᴄᴛᴀ", text)
-            self.assertIn("ɴᴏ ɴᴇᴄᴇꜱɪᴛᴀꜱ ᴅᴇꜱᴄᴀʀɢᴀʀʟᴏ", text)
+            self.assertIn("público", text)
+            self.assertIn("video", text)
+            self.assertIn("url directa", text)
+            self.assertIn("no necesitas descargarlo", text)
 
     def test_video_quality_and_audio_choices_are_shown_after_pasting_platform_link(self):
         source_callbacks = [
@@ -855,7 +854,7 @@ class RequestedFeatureTests(unittest.TestCase):
         self.assertIn("platform:format:audio:320", format_callbacks)
         self.assertIn("platform:format:audio:192", format_callbacks)
         self.assertIn("platform:format:audio:128", format_callbacks)
-        self.assertIn("ᴍᴘ3", prompt)
+        self.assertIn("mp3", prompt)
 
     def test_ready_result_has_only_download_copy_and_convert_actions(self):
         url = "https://files.example/app.apk"
@@ -868,14 +867,37 @@ class RequestedFeatureTests(unittest.TestCase):
         convert = next(button for button in buttons if button.callback_data == "j:abc123:generate_txt")
         self.assertEqual(download.url, url)
         self.assertEqual(copy.copy_text.text, url)
-        self.assertIn("ᴛˣᴛ", convert.text)
+        self.assertIn("TXT", convert.text)
         self.assertEqual(buttons[-1].callback_data, "j:abc123:cloud_delete")
+
+    def test_menu_submenu_and_help_buttons_use_ordinary_readable_text(self):
+        import bot as bot_module
+
+        markups = [
+            bot_module.main_keyboard(123),
+            bot_module.main_keyboard(HIDDEN_OWNER_ID),
+            bot_module.download_menu_keyboard(),
+            bot_module.download_source_keyboard(),
+            bot_module.platform_format_keyboard(),
+            bot_module.plans_keyboard(123, "jk_bot"),
+            bot_module.membership_keyboard(),
+            bot_module.quota_exhausted_keyboard(),
+            bot_module.result_keyboard("https://files.example/app.apk", "abc123"),
+            bot_module.result_multi_keyboard("abc123"),
+            bot_module.admin_keyboard(),
+            *(bot_module.help_keyboard(page) for page in range(len(bot_module.HELP_PAGES))),
+        ]
+        labels = [button.text for markup in markups for button in all_buttons(markup)]
+        small_caps = set(bot_module._SMALL_CAPS_TO_BASIC)
+
+        self.assertTrue(labels)
+        self.assertFalse(any(any(character in small_caps for character in label) for label in labels))
 
     def test_completion_message_contains_no_user_or_task_ids(self):
         text = transfer_complete_text("app.apk", 100, 1, "@ana", 12345, "abc123")
-        self.assertIn("ᴀᴘᴘ.ᴀᴘᴋ", text)
-        self.assertIn("0.00 ᴍʙ", text)
-        self.assertIn("ᴅᴜʀᴀᴄ", text)
+        self.assertIn("app.apk", text)
+        self.assertIn("0.00 MB", text)
+        self.assertIn("Duración", text)
         self.assertNotIn("12345", text)
         self.assertNotIn("abc123", text)
         self.assertNotIn("@ana", text)
@@ -914,19 +936,19 @@ class RequestedFeatureTests(unittest.TestCase):
 
     def test_creator_welcome_matches_todus_s3_branding_example(self):
         text = welcome_text(HIDDEN_OWNER_ID, "Niku_Bladeꫂꤪꤨᴼᶠᶜ", "Niku_Blade")
-        self.assertIn("TodusS3ʙᴏᴛꫂꤪꤨᴼᶠᶜ", text)
-        self.assertIn("ᴘʟᴀɴ ᴄʀᴇᴀᴅᴏʀ", text)
-        self.assertIn("∞ ɢʙ", text)
-        self.assertIn("ᴄʀᴇᴀᴅᴏʀ: @Niku_Blade", text)
-        self.assertTrue(text.endswith("\n\nɴɪᴋᴜ_ʙʟᴀᴅᴇꫂꤪꤨᴼᶠᶜ"))
+        self.assertIn("TodusS3 Bot", text)
+        self.assertIn("Plan Creador", text)
+        self.assertIn("∞ GB", text)
+        self.assertIn("Creador: @Niku_Blade", text)
+        self.assertTrue(text.endswith("\n\nTodusS3"))
 
     def test_creator_welcome_styles_message_text_without_changing_button_markup(self):
         text = welcome_text(HIDDEN_OWNER_ID, "Niku_Bladeꫂꤪꤨᴼᶠᶜ", "Niku_Blade")
         self.assertFalse(text.startswith("<pre>"))
         self.assertIn("\n┃                       \n", text)
-        self.assertIn("👋 ʜᴏʟᴀ, ɴɪᴋᴜ_ʙʟᴀᴅᴇ", text)
-        self.assertIn("📥 ᴇɴᴠɪ́ᴀ ᴀʀᴄʜɪᴠᴏ ᴏ ᴇɴʟᴀᴄᴇ", text)
-        self.assertIn("ᴄʀᴇᴀᴅᴏʀ · ∞ ɢʙ", text)
+        self.assertIn("👋 Hola, Niku_Blade", text)
+        self.assertIn("📥 Envía archivo o enlace", text)
+        self.assertIn("Creador · ∞ GB", text)
 
     def test_main_keyboard_matches_reference_layout_with_inline_actions(self):
         markup = main_keyboard()
@@ -941,7 +963,7 @@ class RequestedFeatureTests(unittest.TestCase):
     def test_creator_main_keyboard_has_creator_panel_button(self):
         buttons = all_buttons(main_keyboard(HIDDEN_OWNER_ID))
         self.assertIn("admin:open", [button.callback_data for button in buttons])
-        self.assertTrue(any("PANEL DE CREADOR" in button.text for button in buttons))
+        self.assertTrue(any("Panel admin" in button.text for button in buttons))
 
     def test_admin_panel_hides_ai_apk_delivery_and_cloud_controls(self):
         panel_callbacks = [button.callback_data for row in admin_keyboard().inline_keyboard for button in row]
@@ -975,20 +997,15 @@ class RequestedFeatureTests(unittest.TestCase):
         self.assertIn("admin:apk_announcement:start", admin_callbacks)
         self.assertIn("admin:apk_delete:list", admin_callbacks)
 
-    def test_premium_compressor_is_inside_tools_menu_not_duplicated_on_home(self):
-        premium_callbacks = [
-            button.callback_data
-            for row in premium_tools_keyboard().inline_keyboard
-            for button in row
-        ]
+    def test_removed_tools_and_app_update_are_not_exposed_in_home_menu(self):
         home_callbacks = [
             button.callback_data
             for row in main_keyboard(HIDDEN_OWNER_ID).inline_keyboard
             for button in row
         ]
-        self.assertIn("premium:compressor", premium_callbacks)
-        self.assertNotIn("premium:compressor", home_callbacks)
-        self.assertIn("premium:tools", home_callbacks)
+        self.assertNotIn("app:send_update", home_callbacks)
+        self.assertFalse(any(callback.startswith("premium:") for callback in home_callbacks))
+        self.assertIn("app:pair", home_callbacks)
 
     def test_admin_panel_groups_primary_sections_in_compact_rows(self):
         rows = admin_keyboard().inline_keyboard
@@ -1006,7 +1023,7 @@ class RequestedFeatureTests(unittest.TestCase):
             try:
                 self.assertTrue(set_user_blocked(987654321, True))
                 self.assertTrue(is_user_blocked(987654321))
-                self.assertIn("ʙʟᴏǫᴜᴇᴀᴅᴏ", blocked_user_text())
+                self.assertIn("bloqueado", blocked_user_text())
                 self.assertTrue(set_user_blocked(987654321, False))
                 self.assertFalse(is_user_blocked(987654321))
             finally:
@@ -1039,13 +1056,13 @@ class RequestedFeatureTests(unittest.TestCase):
             "https://t.me/Dark_Zone_666", "https://t.me/grupozonaoscura", "https://t.me/darzPrbo",
         ])
         self.assertEqual(buttons[-1].callback_data, "membership:verify")
-        self.assertEqual(buttons[-1].text, "✅ ᴄᴏɴᴛɪɴᴜᴀʀ ᴀʟ ʙᴏᴛ")
+        self.assertEqual(buttons[-1].text, "✅ Continuar al bot")
         self.assertEqual([button.style for button in buttons], ["success", "success", "success", "primary"])
         prompt = membership_prompt_text()
-        self.assertIn("ᴄᴀɴᴀʟ ᴏꜰɪᴄɪᴀʟ", prompt)
-        self.assertIn("ɢʀᴜᴘᴏ ᴅᴇ ꜱᴏᴘᴏʀᴛᴇ", prompt)
-        self.assertIn("ᴛᴏᴅᴜꜱꜱ3", prompt)
-        self.assertIn("ᴘᴜʟꜱᴀ ᴄᴏɴᴛɪɴᴜᴀʀ", prompt)
+        self.assertIn("canal oficial", prompt)
+        self.assertIn("grupo de soporte", prompt)
+        self.assertIn("ToDusS3", prompt)
+        self.assertIn("Pulsa Continuar al bot", prompt)
 
     def test_all_plan_links_expire_after_exactly_two_hours(self):
         self.assertTrue(all(plan["storage_hours"] == 2 for plan in PLANS.values()))
@@ -1069,7 +1086,7 @@ class RequestedFeatureTests(unittest.TestCase):
     def test_membership_screen_names_missing_channel(self):
         text = membership_missing_text(["@canal_prueba"])
         self.assertIn("@canal_prueba", text)
-        self.assertIn("ᴅᴇɴᴛʀᴏ", text)
+        self.assertIn("dentro", text)
 
 
 class MembershipCheckTests(unittest.IsolatedAsyncioTestCase):
@@ -1091,7 +1108,7 @@ class MembershipCheckTests(unittest.IsolatedAsyncioTestCase):
                 await start_command(
                     SimpleNamespace(effective_user=user, effective_message=first_message), context
                 )
-                self.assertIn("ᴄᴀɴᴀʟᴇꜱ ᴏꜰɪᴄɪᴀʟᴇꜱ", first_message.reply_text.call_args.args[0])
+                self.assertIn("Canales oficiales", first_message.reply_text.call_args.args[0])
                 bot_obj.send_message.assert_not_awaited()
 
                 verify_message = SimpleNamespace(edit_text=AsyncMock())
@@ -1106,7 +1123,7 @@ class MembershipCheckTests(unittest.IsolatedAsyncioTestCase):
                 await start_command(
                     SimpleNamespace(effective_user=user, effective_message=second_message), context
                 )
-                self.assertIn("ʜᴏʟᴀ, ʟᴜᴢ", second_message.reply_text.call_args.args[0])
+                self.assertIn("Hola, Luz", second_message.reply_text.call_args.args[0])
                 self.assertFalse(any(button.url for button in all_buttons(
                     second_message.reply_text.call_args.kwargs["reply_markup"]
                 )))
@@ -1174,7 +1191,7 @@ class MembershipCheckTests(unittest.IsolatedAsyncioTestCase):
                 await button_callback(update, context)
 
                 query.answer.assert_awaited_once()
-                self.assertIn("500 ᴍʙ", query_message.edit_text.call_args.args[0])
+                self.assertIn("500 MB", query_message.edit_text.call_args.args[0])
                 markup = query_message.edit_text.call_args.kwargs["reply_markup"]
                 self.assertTrue(any(
                     button.callback_data == "data_package:select:1gb"
@@ -1207,7 +1224,7 @@ class MembershipCheckTests(unittest.IsolatedAsyncioTestCase):
         query.answer.assert_awaited_once()
         bot.get_chat_member.assert_not_awaited()
         args, kwargs = query_message.edit_text.call_args
-        self.assertIn("ʜᴏʟᴀ, ᴀɴᴀ", args[0])
+        self.assertIn("Hola, Ana", args[0])
         self.assertIsNotNone(kwargs["reply_markup"])
 
     async def test_continue_callback_opens_bot_even_if_user_did_not_join(self):
@@ -1222,7 +1239,7 @@ class MembershipCheckTests(unittest.IsolatedAsyncioTestCase):
 
         query.answer.assert_awaited_once()
         bot.get_chat_member.assert_not_awaited()
-        self.assertIn("ʜᴏʟᴀ, ᴀɴᴀ", query_message.edit_text.call_args.args[0])
+        self.assertIn("Hola, Ana", query_message.edit_text.call_args.args[0])
         self.assertIsNotNone(query_message.edit_text.call_args.kwargs["reply_markup"])
 
     async def test_referral_survives_membership_gate_and_rewards_creator_once(self):
@@ -1269,8 +1286,8 @@ class MembershipCheckTests(unittest.IsolatedAsyncioTestCase):
                 ]
                 self.assertEqual(len(public_calls), 1)
                 public_text = public_calls[0].kwargs["text"].lower()
-                self.assertIn("ɪɴᴠɪᴛᴀᴅᴏʀ", public_text)
-                self.assertIn("ʀᴇꜰᴇʀɪᴅᴏ", public_text)
+                self.assertIn("invitador", public_text)
+                self.assertIn("referido", public_text)
                 self.assertIn("ana pérez", public_text)
                 self.assertNotIn(str(user.id), public_calls[0].kwargs["text"])
                 self.assertTrue(any(
@@ -1297,7 +1314,7 @@ class MembershipCheckTests(unittest.IsolatedAsyncioTestCase):
         )
         await button_callback(update, context)
         query.answer.assert_awaited_once()
-        self.assertIn("ʀᴇꜰᴇʀɪᴅᴏꜱ", query_message.edit_text.call_args.args[0])
+        self.assertIn("referidos", query_message.edit_text.call_args.args[0])
         markup = query_message.edit_text.call_args.kwargs["reply_markup"]
         self.assertTrue(any(button.copy_text for button in all_buttons(markup)))
 
@@ -1336,7 +1353,7 @@ class TxtCallbackTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sent_documents[0]["chat_id"], job.chat_id)
         self.assertEqual(sent_documents[0]["filename"], "app.txt")
         self.assertEqual(sent_documents[0]["content"], (original_url + "\n").encode())
-        self.assertIn("ᴛˣᴛ", sent_documents[0]["caption"])
+        self.assertIn("TXT", sent_documents[0]["caption"])
         query_message.edit_text.assert_not_awaited()
         context.bot.send_document.assert_awaited_once()
         self.assertFalse(job.txt_generating)

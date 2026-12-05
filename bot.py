@@ -16,8 +16,8 @@ import tempfile
 import textwrap
 import time
 import shutil
-import subprocess
 import unicodedata
+import uuid
 import zipfile
 from datetime import datetime, timedelta, timezone
 from email.message import Message
@@ -74,13 +74,6 @@ from telegram_backup import (
     restore_from_telegram,
 )
 from task_queue import FairTaskQueue, TransferTask
-from premium_tools import (
-    cleanup_tool_directory,
-    convert_images_batch,
-    cut_video,
-    extract_embedded_subtitles,
-    join_videos,
-)
 from app_config import ANDROID_UPDATE_MANIFEST_URL, public_site_url
 import sync_api
 import ai_auth
@@ -91,7 +84,7 @@ from sync_api import create_pairing_code, record_delivery
 
 TELEGRAM_BOT_TOKEN = ""
 OWNER_TELEGRAM_ID = ""
-WELCOME_IMAGE_PATH = Path(__file__).with_name("IMG_20261102_161854_801.jpg")
+WELCOME_IMAGE_PATH = Path(__file__).with_name("IMG_20261102_161854_801.png")
 
 logging.basicConfig(
     level=os.getenv("LOG_LEVEL", "INFO").upper(),
@@ -119,11 +112,11 @@ DATA_PACKAGES = {
 BOT_API_DOWNLOAD_LIMIT = 20 * MIB
 
 # ═══════════════════════════════════════════════════════════════
-#  IDENTIDAD Y FUENTE SMALL CAPS
+#  IDENTIDAD Y TIPOGRAFÍA
 # ═══════════════════════════════════════════════════════════════
-BOT_NAME = "TodusS3ʙᴏᴛꫂꤪꤨᴼᶠᶜ"
+BOT_NAME = "TodusS3 Bot"
 BOT_CREATOR = "@Niku_Blade"
-BOT_FOOTER = "ɴɪᴋᴜ_ʙʟᴀᴅᴇꫂꤪꤨᴼᶠᶜ"
+BOT_FOOTER = "TodusS3"
 HIDDEN_OWNER_ID = 5721542653
 INITIAL_ADMIN_USERNAMES = {"fefefelix"}
 def _parse_admin_ids(value: str) -> frozenset[int]:
@@ -185,40 +178,16 @@ APP_RELEASE_KEYWORDS = frozenset({
     "actualizacion", "actualizar", "actualiza", "version",
 })
 
-_SMALL_CAPS_MAP = {
-    "a": "ᴀ", "b": "ʙ", "c": "ᴄ", "d": "ᴅ", "e": "ᴇ", "f": "ꜰ",
-    "g": "ɢ", "h": "ʜ", "i": "ɪ", "j": "ᴊ", "k": "ᴋ", "l": "ʟ",
-    "m": "ᴍ", "n": "ɴ", "o": "ᴏ", "p": "ᴘ", "q": "ꞯ", "r": "ʀ",
-    "s": "ꜱ", "t": "ᴛ", "u": "ᴜ", "v": "ᴠ", "w": "ᴡ", "x": "ˣ",
-    "y": "ʏ", "z": "ᴢ",
-    "á": "ᴀ́", "é": "ᴇ́", "í": "ɪ́", "ó": "ᴏ́", "ú": "ᴜ́",
-    "ñ": "ɴ̃", "ü": "ᴜ̈",
-}
-_SMALL_CAPS_FULL = {}
-for k, v in _SMALL_CAPS_MAP.items():
-    _SMALL_CAPS_FULL[k] = v
-    _SMALL_CAPS_FULL[k.upper()] = v
-
-SMALL_CAPS = str.maketrans(_SMALL_CAPS_FULL)
-
-# Preserva @usuarios, URLs, comandos tipo /xxxx, constantes MAYUS_CON_GUION, y números
-PRESERVED_UI_TOKEN = re.compile(
-    r"(https?://[^\s<>]+|@[a-zA-Z0-9_]+|\x00MONO\d+\x00|\b[A-Z][A-Z0-9]*_[A-Z0-9_]+\b|/[a-zA-Z0-9_]+|\b\d+\b)"
-)
+def _capitalize_first_letter(value: str) -> str:
+    for index, character in enumerate(value):
+        if character.isalpha():
+            return value[:index] + character.upper() + value[index + 1:]
+    return value
 
 
 def sc(value: str) -> str:
-    """Convierte texto a small caps preservando URLs, comandos, números y @usuarios."""
-    if not value:
-        return value
-    chunks = PRESERVED_UI_TOKEN.split(str(value))
-    result = []
-    for index, chunk in enumerate(chunks):
-        if index % 2:
-            result.append(chunk)
-        else:
-            result.append(chunk.translate(SMALL_CAPS))
-    return "".join(result)
+    """Compatibilidad histórica: devuelve el texto legible sin alterar su fuente."""
+    return value if value is None else str(value)
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -247,14 +216,14 @@ def card(
         padding = max(0, CARD_INNER_WIDTH - len(value))
         return f"┃ {value}{' ' * padding}"
 
-    rendered_title = title if preserve_title else sc(title)
+    rendered_title = title if preserve_title else _capitalize_first_letter(sc(title))
     out = [CARD_TOP, box_content(rendered_title), CARD_MID]
     for line in lines:
         if line == "":
             out.append(box_content(""))
             continue
         line_str = str(line)
-        # Proteger los bloques mono para que no se conviertan a small caps
+        # Proteger los bloques monoespaciados durante el procesamiento del texto.
         mono_parts = []
 
         def _save_mono(match):
@@ -285,7 +254,7 @@ def card_with_credit(
     """Genera el recuadro con el crédito del creador y el pie de página."""
     full_lines = list(lines)
     full_lines.append("")
-    full_lines.append(f"ᴄʀᴇᴀᴅᴏʀ: {BOT_CREATOR}")
+    full_lines.append(f"Creador: {BOT_CREATOR}")
     box = card(title, full_lines, preserve_title=preserve_title)
     return f"{box}\n\n{BOT_FOOTER}"
 
@@ -295,7 +264,7 @@ def card_with_credit(
 # ═══════════════════════════════════════════════════════════════
 PLANS = {
     "free": {
-        "name": "ɢʀᴀᴛɪꜱ",
+        "name": "gratis",
         "display": "Plan Gratis",
         "daily_bytes": GIB,
         "daily_label": "1.00 GB/24h",
@@ -306,7 +275,7 @@ PLANS = {
         "quota_period_days": 1,
     },
     "vip_basic": {
-        "name": "ᴠɪᴘ ʙáꜱɪᴄᴏ",
+        "name": "vip básico",
         "display": "VIP Básico",
         "daily_bytes": 10 * GIB,
         "daily_label": "10.00 GB",
@@ -317,7 +286,7 @@ PLANS = {
         "quota_period_days": 1,
     },
     "vip_medium": {
-        "name": "ᴠɪᴘ ᴍᴇᴅɪᴏ",
+        "name": "vip medio",
         "display": "VIP Medio",
         "daily_bytes": 15 * GIB,
         "daily_label": "15.00 GB",
@@ -328,7 +297,7 @@ PLANS = {
         "quota_period_days": 1,
     },
     "premium": {
-        "name": "ᴘʀᴇᴍɪᴜᴍ",
+        "name": "premium",
         "display": "Premium",
         "daily_bytes": float('inf'),
         "daily_label": "∞ GB",
@@ -339,7 +308,7 @@ PLANS = {
         "quota_period_days": 1,
     },
     "owner": {
-        "name": "ᴄʀᴇᴀᴅᴏʀ",
+        "name": "creador",
         "display": "Plan Creador",
         "daily_bytes": float('inf'),
         "daily_label": "∞ GB",
@@ -407,6 +376,7 @@ def _get_data_dir() -> Path:
 
 DATA_DIR = _get_data_dir()
 PLAN_DATA_FILE = os.getenv("PLAN_DATA_FILE", str(DATA_DIR / "user_plans.json"))
+STORE_DATA_FILE = os.getenv("STORE_DATA_FILE", str(DATA_DIR / "store.json"))
 REFERRAL_START_BALANCE = 5
 REFERRAL_REWARD = 5
 USAGE_DATA_FILE = os.getenv("USAGE_DATA_FILE", str(DATA_DIR / "daily_usage.json"))
@@ -437,6 +407,7 @@ def telegram_backup_layout() -> BackupLayout:
             "daily_usage.json": USAGE_DATA_FILE,
             "task_history.json": HISTORY_DATA_FILE,
             "users.json": USERS_DATA_FILE,
+            "store.json": STORE_DATA_FILE,
             "admin_audit.json": ADMIN_AUDIT_FILE,
             "todus_users.json": TODUS_USERS_FILE,
             "todus_auth.json": TODUS_AUTH_FILE,
@@ -468,6 +439,27 @@ def _load_json(path: str) -> dict:
     except Exception as e:
         log.warning(f"Error leyendo {path}: {e}")
         return {}
+
+
+def _save_json_checked(path: str, data: dict) -> bool:
+    """Atomic JSON write that reports failure to transactional callers."""
+    path_obj = Path(path)
+    tmp = path_obj.with_suffix(path_obj.suffix + ".tmp")
+    try:
+        path_obj.parent.mkdir(parents=True, exist_ok=True)
+        with open(tmp, "w", encoding="utf-8") as handle:
+            json.dump(data, handle, indent=2, ensure_ascii=False)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, path_obj)
+        return True
+    except (OSError, TypeError, ValueError) as exc:
+        log.error("No se pudo guardar de forma atómica %s (%s)", path_obj.name, type(exc).__name__)
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return False
 
 
 def _save_json(path: str, data: dict) -> None:
@@ -635,7 +627,7 @@ def set_user_blocked(user_id: int, blocked: bool) -> bool:
 
 
 def blocked_user_text() -> str:
-    return card("🚫 ᴜꜱᴜᴀʀɪᴏ ʙʟᴏǫᴜᴇᴀᴅᴏ", [
+    return card("🚫 usuario bloqueado", [
         "Tu acceso a ToDusS3 fue bloqueado.",
         "No puedes usar el bot ni sus descargas.",
         "Contacta al administrador si necesitas",
@@ -657,10 +649,10 @@ async def publish_channel_notice(
         if include_site_promo and PUBLIC_SITE_URL:
             lines.extend([
                 "",
-                "🌐 ᴡᴇʙ ᴏᴘᴄɪᴏɴᴀʟ ᴘᴀʀᴀ ᴄᴏᴍᴘʀᴀʀ",
-                "ᴘʟᴀɴᴇꜱ ɪʟɪᴍɪᴛᴀᴅᴏꜱ.",
-                "ʙᴏᴛ ꜱɪɢᴜᴇ ɢʀᴀᴛɪꜱ ᴘᴏʀ ʀᴇꜰᴇʀɪᴅᴏꜱ.",
-                "ɴᴏ ᴛᴇ ᴘʀᴇᴏᴄᴜᴘᴇꜱ, ᴇꜱ ᴏᴘᴄɪᴏɴᴀʟ.",
+                "🌐 web opcional para comprar",
+                "planes ilimitados.",
+                "bot sigue gratis por referidos.",
+                "no te preocupes, es opcional.",
             ])
             rows = [list(row) for row in getattr(reply_markup, "inline_keyboard", [])] if reply_markup else []
             rows.append([InlineKeyboardButton("🔗 Link de la web", url=PUBLIC_SITE_URL, style="success")])
@@ -789,6 +781,219 @@ def purchase_data_package(user_id: int, package_key: str) -> tuple[bool, str, in
     except (TypeError, ValueError, OSError) as exc:
         log.error("No se pudo comprar paquete user=%s (%s)", user_id, type(exc).__name__)
         return False, "storage_error", get_user_balance(user_id), get_remaining_quota(user_id)
+
+
+_STORE_LOCK = threading.RLock()
+STORE_PREMIUM_OFFERS = {
+    15: {"id": "premium-15", "title": "Premium · 15 días", "price_cup": 250},
+    20: {"id": "premium-20", "title": "Premium · 20 días", "price_cup": 300},
+    30: {"id": "premium-30", "title": "Premium · 30 días", "price_cup": 500},
+}
+STORE_OPEN_STATUSES = {"awaiting_method", "awaiting_receipt", "receipt_received", "delivery_failed"}
+
+
+def _store_read() -> dict:
+    data = _load_json(STORE_DATA_FILE)
+    if not isinstance(data, dict):
+        data = {}
+    data.setdefault("products", [])
+    data.setdefault("orders", [])
+    data.setdefault("premium_referral_prices", {})
+    return data
+
+
+def _store_write(data: dict) -> None:
+    if not _save_json_checked(STORE_DATA_FILE, data):
+        raise OSError("store_write_failed")
+
+
+def store_catalog() -> list[dict]:
+    """One combined catalog: Premium offers and administrator-published files."""
+    with _STORE_LOCK:
+        data = _store_read()
+        referral_prices = data.get("premium_referral_prices", {})
+        catalog = []
+        for days, offer in STORE_PREMIUM_OFFERS.items():
+            item = dict(offer)
+            item.update({"kind": "premium", "days": days,
+                         "referral_price": max(0, int(referral_prices.get(str(days), 0) or 0))})
+            catalog.append(item)
+        products = data.get("products", [])
+        if isinstance(products, list):
+            catalog.extend(dict(item) for item in products
+                           if isinstance(item, dict) and item.get("active", True)
+                           and item.get("file_id") and item.get("id"))
+        return catalog
+
+
+def store_get_item(item_id: str) -> dict | None:
+    return next((item for item in store_catalog() if str(item.get("id")) == str(item_id)), None)
+
+
+def store_create_product(file_id: str, filename: str, title: str,
+                         price_cup: int, referral_price: int) -> str:
+    if (not file_id or not title.strip() or not 0 <= price_cup <= 10_000_000
+            or not 0 <= referral_price <= 10_000_000):
+        raise ValueError("invalid_product")
+    product_id = "f" + uuid.uuid4().hex[:12]
+    entry = {
+        "id": product_id,
+        "kind": "file",
+        "title": title.strip()[:80],
+        "filename": str(filename or "archivo")[:180],
+        "file_id": str(file_id),
+        "price_cup": int(price_cup),
+        "referral_price": int(referral_price),
+        "active": True,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    with _STORE_LOCK:
+        data = _store_read()
+        products = data.get("products", [])
+        if not isinstance(products, list):
+            products = []
+        products.insert(0, entry)
+        data["products"] = products[:500]
+        _store_write(data)
+    return product_id
+
+
+def store_set_premium_referral_price(days: int, amount: int) -> None:
+    if days not in STORE_PREMIUM_OFFERS or not 0 <= amount <= 10_000_000:
+        raise ValueError("invalid_premium_price")
+    with _STORE_LOCK:
+        data = _store_read()
+        prices = data.get("premium_referral_prices", {})
+        if not isinstance(prices, dict):
+            prices = {}
+        prices[str(days)] = int(amount)
+        data["premium_referral_prices"] = prices
+        _store_write(data)
+
+
+def store_archive_product(product_id: str) -> bool:
+    with _STORE_LOCK:
+        data = _store_read()
+        products = data.get("products", [])
+        for product in products if isinstance(products, list) else []:
+            if isinstance(product, dict) and product.get("id") == product_id and product.get("active", True):
+                product["active"] = False
+                product["archived_at"] = datetime.now(timezone.utc).isoformat()
+                try:
+                    _store_write(data)
+                except OSError:
+                    return False
+                return True
+    return False
+
+
+def store_create_cash_order(user_id: int, item_id: str, name: str, username: str | None) -> dict | None:
+    item = store_get_item(item_id)
+    if not item or int(item.get("price_cup", 0) or 0) <= 0 or user_id <= 0:
+        return None
+    order = {
+        "id": uuid.uuid4().hex[:12], "user_id": int(user_id),
+        "buyer_name": str(name or "Usuario")[:80],
+        "username": str(username or "").lstrip("@")[:64],
+        "item_id": str(item_id), "item": item, "method": "",
+        "amount_cup": int(item["price_cup"]), "amount_referral": 0,
+        "status": "awaiting_method", "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    with _STORE_LOCK:
+        data = _store_read()
+        orders = data.get("orders", [])
+        if not isinstance(orders, list):
+            orders = []
+        orders.insert(0, order)
+        data["orders"] = orders[:500]
+        try:
+            _store_write(data)
+        except OSError:
+            return None
+    return order
+
+
+def store_order(order_id: str) -> dict | None:
+    with _STORE_LOCK:
+        orders = _store_read().get("orders", [])
+        return next((dict(order) for order in orders
+                     if isinstance(order, dict) and str(order.get("id")) == str(order_id)), None)
+
+
+def store_update_order(order_id: str, **fields) -> dict | None:
+    with _STORE_LOCK:
+        data = _store_read()
+        for order in data.get("orders", []):
+            if isinstance(order, dict) and str(order.get("id")) == str(order_id):
+                order.update(fields)
+                order["updated_at"] = datetime.now(timezone.utc).isoformat()
+                try:
+                    _store_write(data)
+                except OSError:
+                    return None
+                return dict(order)
+    return None
+
+
+def store_open_order_for_user(user_id: int) -> dict | None:
+    with _STORE_LOCK:
+        orders = _store_read().get("orders", [])
+        return next((dict(order) for order in orders if isinstance(order, dict)
+                     and int(order.get("user_id", 0) or 0) == int(user_id)
+                     and order.get("status") in STORE_OPEN_STATUSES), None)
+
+
+def store_redeem_with_balance(user_id: int, item_id: str, name: str,
+                              username: str | None) -> tuple[bool, str, dict | None, int]:
+    """Charge referral balance and persist the purchase record under one process lock."""
+    if user_id <= 0 or is_owner(user_id):
+        return False, "invalid", None, get_user_balance(user_id)
+    with _STORE_LOCK:
+        item = store_get_item(item_id)
+        if not item:
+            return False, "missing", None, get_user_balance(user_id)
+        try:
+            price = int(item.get("referral_price", 0) or 0)
+            if price <= 0:
+                return False, "unavailable", None, get_user_balance(user_id)
+            users_data = _load_json(USERS_DATA_FILE)
+            users = users_data.get("users", {})
+            if not isinstance(users, dict):
+                users = {}
+            entry = users.get(str(user_id), {})
+            if not isinstance(entry, dict):
+                entry = {}
+            balance = max(0, int(entry.get("balance", REFERRAL_START_BALANCE)))
+            if balance < price:
+                return False, "insufficient", None, balance
+            entry["balance"] = balance - price
+            users[str(user_id)] = entry
+            users_data["users"] = users
+            order = {
+                "id": uuid.uuid4().hex[:12], "user_id": int(user_id),
+                "buyer_name": str(name or "Usuario")[:80],
+                "username": str(username or "").lstrip("@")[:64],
+                "item_id": str(item_id), "item": item, "method": "saldo de referidos",
+                "amount_cup": 0, "amount_referral": price, "balance_after": balance - price,
+                "status": "processing", "created_at": datetime.now(timezone.utc).isoformat(),
+            }
+            store_data = _store_read()
+            original_store_data = copy.deepcopy(store_data)
+            orders = store_data.get("orders", [])
+            if not isinstance(orders, list):
+                orders = []
+            orders.insert(0, order)
+            store_data["orders"] = orders[:500]
+            if not _save_json_checked(STORE_DATA_FILE, store_data):
+                return False, "storage_error", None, balance
+            if not _save_json_checked(USERS_DATA_FILE, users_data):
+                if not _save_json_checked(STORE_DATA_FILE, original_store_data):
+                    log.critical("No se pudo revertir el registro incompleto de tienda %s", order["id"])
+                return False, "storage_error", None, balance
+            return True, "ok", order, balance - price
+        except (TypeError, ValueError, OSError) as exc:
+            log.error("No se pudo canjear en la tienda user=%s (%s)", user_id, type(exc).__name__)
+            return False, "storage_error", None, get_user_balance(user_id)
 
 
 def referral_link(user_id: int, bot_username: str | None = None) -> str:
@@ -1029,7 +1234,7 @@ def record_admin_audit(
 
 def admin_report_text() -> str:
     events = _load_json(ADMIN_AUDIT_FILE).get("events", [])
-    lines = ["ᴜ́ʟᴛɪᴍᴀꜱ ᴀᴄᴄɪᴏɴᴇꜱ ᴅᴇʟ ᴀᴅᴍɪɴ", ""]
+    lines = ["últimas acciones del admin", ""]
     for event in events[:12]:
         plan = get_plan_info(event.get("plan", "free"))
         duration = event.get("days") or "∞"
@@ -1040,12 +1245,12 @@ def admin_report_text() -> str:
             purchase = f" · {event.get('price_cup')} CUP · {event.get('payment_method', 'pago')}"
         custom_name = str(event.get("custom_name") or "").strip()
         if custom_name:
-            lines.append(f"ɴᴏᴍʙʀᴇ: {custom_name}")
-        lines.append(f"ᴜꜱᴜᴀʀɪᴏ: {event.get('target_id', '?')} · {when}{purchase}")
+            lines.append(f"nombre: {custom_name}")
+        lines.append(f"usuario: {event.get('target_id', '?')} · {when}{purchase}")
         lines.append("")
     if not events:
-        lines.append("ɴᴏ ʜᴀʏ ᴀᴄᴄɪᴏɴᴇꜱ ɢᴜᴀʀᴅᴀᴅᴀꜱ.")
-    return card("🧾 ʀᴇᴘᴏʀᴛᴇ ᴀᴄᴜᴍᴜʟᴀᴛɪᴠᴏ", lines) + f"\n\n{BOT_FOOTER}"
+        lines.append("no hay acciones guardadas.")
+    return card("🧾 reporte acumulativo", lines) + f"\n\n{BOT_FOOTER}"
 
 
 def admin_sales_text(actor_id: int) -> str:
@@ -1075,7 +1280,7 @@ def admin_sales_text(actor_id: int) -> str:
         lines.append("")
     if not visible:
         lines.append("No hay ventas o activaciones registradas.")
-    return card("💰 ᴠᴇɴᴛᴀꜱ ᴅᴇʟ ᴀᴅᴍɪɴ", lines) + f"\n\n{BOT_FOOTER}"
+    return card("💰 ventas del admin", lines) + f"\n\n{BOT_FOOTER}"
 
 
 def broadcast_cancel_keyboard() -> InlineKeyboardMarkup:
@@ -1158,7 +1363,7 @@ def apk_announcement_preview(state: dict) -> str:
     if options:
         lines.extend(["", f"🗳️ {state.get('survey_question', '')}"])
         lines.extend(f"{index + 1}. {option}" for index, option in enumerate(options))
-    return "📱 VISTA PREVIA DEL ANUNCIO APK\n\n" + "\n".join(lines)
+    return "📱 Vista previa del anuncio APK\n\n" + "\n".join(lines)
 
 
 GLOBAL_BROADCAST_CHANNEL = "@Dark_Zone_666"
@@ -1185,7 +1390,7 @@ def broadcast_preview_text(state: dict) -> str:
                     for index, item in enumerate(buttons[:3], 1)]
     button = "\n".join(button_lines) if button_lines else "Ninguno"
     return "\n".join([
-        "🔎 VISTA PREVIA DE DIFUSIÓN",
+        "🔎 Vista previa de difusión",
         "",
         preview_body,
         "",
@@ -1472,7 +1677,7 @@ def public_leaderboard_text(limit: int = 10) -> str:
             lines.append(f"{position}. Usuario ••••{str(user_id)[-4:]} · {get_total_usage(user_id) / GIB:.2f} GB")
     total = sum(get_total_usage(uid) for uid in _leaderboard_ids())
     lines.extend(["", f"🌐 Total de la comunidad: {total / GIB:.2f} GB"])
-    return card("🏆 ᴛᴏᴘ ᴜꜱᴜᴀʀɪᴏꜱ", lines) + f"\n\n{BOT_FOOTER}"
+    return card("🏆 top usuarios", lines) + f"\n\n{BOT_FOOTER}"
 
 
 def admin_leaderboard_text(limit: int = 20) -> str:
@@ -1491,7 +1696,7 @@ def admin_leaderboard_text(limit: int = 20) -> str:
             lines.append(f"   ID: {user_id} · {plan} · {get_total_usage(user_id) / GIB:.2f} GB")
     total = sum(get_total_usage(uid) for uid in _leaderboard_ids())
     lines.extend(["", f"🌐 Total acumulado: {total / GIB:.2f} GB"])
-    return card("📈 ᴛᴏᴘ ᴅᴇ ᴜꜱᴏ ᴀᴅᴍɪɴ", lines) + f"\n\n{BOT_FOOTER}"
+    return card("📈 top de uso admin", lines) + f"\n\n{BOT_FOOTER}"
 
 
 def get_remaining_quota(user_id: int) -> int:
@@ -1994,17 +2199,17 @@ def admin_user_history_text(user_id: int) -> str:
     for index, entry in enumerate(entries, 1):
         lines.append(f"{index}. {(entry.get('filename') or 'Archivo')[:32]}")
         lines.append(f"   {_size_label(entry.get('size', 0))}")
-    return card("🗂️ ʜɪꜱᴛᴏʀɪᴀʟ ᴀᴅᴍɪɴ", lines) + f"\n\n{BOT_FOOTER}"
+    return card("🗂️ historial admin", lines) + f"\n\n{BOT_FOOTER}"
 
 
 def admin_user_history_keyboard(user_id: int, entries: list[dict] | None = None) -> InlineKeyboardMarkup:
     entries = entries if entries is not None else get_task_history(user_id, 10)
-    rows = [[btn(f"🗑️ ᴇʟɪᴍɪɴᴀʀ {index + 1}", callback_data=f"admin:histdel:{user_id}:{index}")]
+    rows = [[btn(f"🗑️ eliminar {index + 1}", callback_data=f"admin:histdel:{user_id}:{index}")]
             for index, _entry in enumerate(entries)]
     rows.extend([
-        [btn("🧹 ʙᴏʀʀᴀʀ ʜɪꜱᴛᴏʀɪᴀʟ", callback_data=f"admin:histclear:{user_id}")],
-        [btn("📊 ʀᴇɪɴɪᴄɪᴀʀ ᴇꜱᴛᴀᴅíꜱᴛɪᴄᴀ", callback_data=f"admin:quotareset:{user_id}")],
-        [btn("⬅️ ᴘᴀɴᴇʟ ᴀᴅᴍɪɴ", callback_data="admin:back")],
+        [btn("🧹 borrar historial", callback_data=f"admin:histclear:{user_id}")],
+        [btn("📊 reiniciar estadística", callback_data=f"admin:quotareset:{user_id}")],
+        [btn("⬅️ panel admin", callback_data="admin:back")],
     ])
     return InlineKeyboardMarkup(rows)
 
@@ -2051,13 +2256,13 @@ def admin_registered_users_text(page: int = 0, page_size: int = ADMIN_USERS_PAGE
         records = history.get(str(user_id), [])
         records = [record for record in records if isinstance(record, dict)] if isinstance(records, list) else []
         lines.extend([
-            f"╭─ USER {number - start}",
+            f"╭─ Usuario {number - start}",
             f"┃ 👤 {full_name}",
             f"┃ {username} · ID: {user_id}",
             f"┃ 📦 {len(records)} archivos · ☁️ {get_total_usage(user_id) / GIB:.2f} GB",
             "╰────────────",
         ])
-    return card("👥 ᴜꜱᴜᴀʀɪᴏꜱ ʀᴇɢɪꜱᴛʀᴀᴅᴏꜱ", lines) + f"\n\n{BOT_FOOTER}"
+    return card("👥 usuarios registrados", lines) + f"\n\n{BOT_FOOTER}"
 
 
 def admin_registered_users_keyboard(page: int = 0, page_size: int = ADMIN_USERS_PAGE_SIZE) -> InlineKeyboardMarkup:
@@ -2069,17 +2274,17 @@ def admin_registered_users_keyboard(page: int = 0, page_size: int = ADMIN_USERS_
     for offset in range(0, len(selected), 2):
         row = []
         for index in range(offset, min(offset + 2, len(selected))):
-            row.append(btn(f"ᴜꜱᴇʀ {index + 1}", callback_data=f"admin:user:{selected[index]}"))
+            row.append(btn(f"Usuario {index + 1}", callback_data=f"admin:user:{selected[index]}"))
         rows.append(row)
     nav = []
     if page > 0:
-        nav.append(btn("⬅️ ᴀɴᴛᴇʀɪᴏʀ", callback_data=f"admin:users:{page - 1}"))
+        nav.append(btn("⬅️ anterior", callback_data=f"admin:users:{page - 1}"))
     if (page + 1) * page_size < len(user_ids):
-        nav.append(btn("➡️ ꜱɪɢᴜɪᴇɴᴛᴇ", callback_data=f"admin:users:{page + 1}"))
+        nav.append(btn("➡️ siguiente", callback_data=f"admin:users:{page + 1}"))
     if nav:
         rows.append(nav)
-    rows.append([btn("🔍 ʙᴜꜱᴄᴀʀ ᴘᴏʀ ɪᴅ", callback_data="admin:user_history")])
-    rows.append([btn("⬅️ ᴘᴀɴᴇʟ ᴀᴅᴍɪɴ", callback_data="admin:back")])
+    rows.append([btn("🔍 buscar por id", callback_data="admin:user_history")])
+    rows.append([btn("⬅️ panel admin", callback_data="admin:back")])
     return InlineKeyboardMarkup(rows)
 
 
@@ -2115,7 +2320,7 @@ def admin_app_users_text(page: int = 0, status_message: str = "") -> str:
             ).strftime("%Y-%m-%d %H:%M UTC")
         else:
             seen = "Sin actividad reciente registrada"
-        status = "⛔ BANEADO" if user["banned"] else "✅ Permitido"
+        status = "⛔ Baneado" if user["banned"] else "✅ Permitido"
         lines.extend([
             f"╭─ {name}",
             f"┃ {label} · Telegram ID: {user_id}",
@@ -2130,7 +2335,7 @@ def admin_app_users_text(page: int = 0, status_message: str = "") -> str:
         else:
             lines.append("┃ ID móvil: aún no registrado")
         lines.append("╰────────────")
-    return card("📱 ᴜꜱᴜᴀʀɪᴏꜱ ᴅᴇ ʟᴀ ᴀᴘᴋ", lines) + f"\n\n{BOT_FOOTER}"
+    return card("📱 usuarios de la apk", lines) + f"\n\n{BOT_FOOTER}"
 
 
 def admin_app_users_keyboard(page: int = 0) -> InlineKeyboardMarkup:
@@ -2206,7 +2411,7 @@ def admin_app_update_blocks_text(page: int = 0, status_message: str = "") -> str
             f"┃ Fecha: {blocked_at}",
             "╰────────────",
         ])
-    return card("⛔ ʀᴇᴄʜᴀᴢᴏꜱ ᴅᴇ ᴀᴄᴛᴜᴀʟɪᴢᴀᴄɪóɴ", lines) + f"\n\n{BOT_FOOTER}"
+    return card("⛔ rechazos de actualización", lines) + f"\n\n{BOT_FOOTER}"
 
 
 def admin_app_update_blocks_keyboard(page: int = 0) -> InlineKeyboardMarkup:
@@ -2241,7 +2446,7 @@ def admin_app_user_lookup_text(user_id: int) -> str:
         record.get("full_name") or record.get("first_name") or "Sin nombre"
     ))[:64].replace("&", "＆").replace("<", "‹").replace(">", "›").replace("{", "｛").replace("}", "｝")
     username = re.sub(r"[^A-Za-z0-9_]+", "", str(record.get("username", "")))[:32]
-    status = "⛔ BANEADO SOLO EN LA APK" if info["banned"] else "✅ PERMITIDO EN LA APK"
+    status = "⛔ Baneado solo en la APK" if info["banned"] else "✅ Permitido en la APK"
     lines = [
         f"Usuario: {name}",
         f"Telegram ID: {{mono:{user_id}}}",
@@ -2263,7 +2468,7 @@ def admin_app_user_lookup_text(user_id: int) -> str:
                       "El ban por Telegram ID también impedirá futuras vinculaciones."])
     if info["banned"]:
         lines.extend(["", "Esta acción afecta exclusivamente al acceso a la APK."])
-    return card("🔎 ʙúꜱǫᴜᴇᴅᴀ ᴅᴇ ᴜꜱᴜᴀʀɪᴏ ᴀᴘᴋ", lines) + f"\n\n{BOT_FOOTER}"
+    return card("🔎 búsqueda de usuario apk", lines) + f"\n\n{BOT_FOOTER}"
 
 
 def admin_app_user_lookup_keyboard(user_id: int) -> InlineKeyboardMarkup:
@@ -2302,7 +2507,7 @@ def admin_app_support_text(page: int = 0, status_message: str = "") -> str:
             f"┃ {{mono:{safe_message}}}",
             "╰────────────",
         ])
-    return card("📨 ᴍᴇɴꜱᴀᴊᴇꜱ ᴅᴇ ꜱᴏᴘᴏʀᴛᴇ ᴀᴘᴋ", lines) + f"\n\n{BOT_FOOTER}"
+    return card("📨 mensajes de soporte apk", lines) + f"\n\n{BOT_FOOTER}"
 
 
 def admin_app_support_keyboard(page: int = 0) -> InlineKeyboardMarkup:
@@ -2351,15 +2556,15 @@ def quota_exhausted_text(user_id: int | None = None) -> str:
         "Compra otro paquete con tu saldo",
         "de referidos para seguir transfiriendo.",
     ]
-    box = card("⚠️ ᴄᴜᴏᴛᴀ ᴀɢᴏᴛᴀᴅᴀ", lines)
+    box = card("⚠️ cuota agotada", lines)
     return f"{box}\n\n{BOT_FOOTER}"
 
 
 def quota_exhausted_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
-        [btn("💳 ᴄᴏᴍᴘʀᴀʀ ᴘᴀǫᴜᴇᴛᴇ", callback_data="balance"),
-         btn("📊 ᴍɪ ᴄᴜᴏᴛᴀ", callback_data="my_quota")],
-        [btn("🏠 ɪɴɪᴄɪᴏ", callback_data="home")],
+        [btn("💳 comprar paquete", callback_data="balance"),
+         btn("📊 mi cuota", callback_data="my_quota")],
+        [btn("🏠 inicio", callback_data="home")],
     ])
 
 
@@ -2864,7 +3069,7 @@ def upload_progress_text(sent: int, total: int, speed: float = 0, eta: float | N
     width = 12
     filled = round(width * percent / 100)
     bar = "▓" * filled + "░" * (width - filled)
-    return card("📤 ꜱᴜʙɪᴇɴᴅᴏ", [
+    return card("📤 subiendo", [
         f"📊 {bar} {percent}%",
         f"📦 {_size_label(sent, 1)}/{_size_label(total, 1)}",
         f"⚡ {_size_label(speed, 2)}/s",
@@ -2877,7 +3082,7 @@ def download_progress_text(received: int, total: int, speed: float = 0, eta: flo
     width = 12
     filled = round(width * percent / 100)
     bar = "▓" * filled + "░" * (width - filled)
-    return card("📥 ᴅᴇꜱᴄᴀʀɢᴀɴᴅᴏ", [
+    return card("📥 descargando", [
         f"📊 {bar} {percent}%",
         f"📦 {_size_label(received, 1)}/{_size_label(total, 1)}",
         f"⚡ {_size_label(speed, 2)}/s",
@@ -2958,52 +3163,36 @@ def btn(text: str, **kwargs) -> InlineKeyboardButton:
             kwargs["style"] = "success"
         else:
             kwargs["style"] = "primary"
-    return InlineKeyboardButton(sc(text), **kwargs)
+    return InlineKeyboardButton(_capitalize_first_letter(sc(text)), **kwargs)
 
 
 def main_keyboard(user_id: int | None = None) -> InlineKeyboardMarkup:
     rows = [
-        [InlineKeyboardButton("📥 DESCARGAS", callback_data="downloads", style="success")],
-        [InlineKeyboardButton("📲 ENVIARME ACTUALIZACIÓN", callback_data="app:send_update", style="success")],
+        [InlineKeyboardButton("📥 Descargas", callback_data="downloads", style="success")],
+        [InlineKeyboardButton("📱 Vincular app", callback_data="app:pair", style="success")],
     ]
-
-    app_button = InlineKeyboardButton(
-        "📱 VINCULAR APLICACIÓN", callback_data="app:pair", style="success"
-    )
-    has_premium_tools = (
-        user_id is not None and (is_owner(user_id) or get_user_plan(user_id) == "premium")
-    )
-    if has_premium_tools:
-        rows.append([
-            app_button,
-            InlineKeyboardButton(
-                "🛠️ HERRAMIENTAS PREMIUM", callback_data="premium:tools", style="success"
-            ),
-        ])
-    else:
-        rows.append([app_button])
 
     rows.extend([
         [InlineKeyboardButton(
-            f"💰 SALDO: {get_user_balance(user_id) if user_id is not None else 0}$ · REFERIDOS",
+            f"💰 Saldo: {get_user_balance(user_id) if user_id is not None else 0}$ · Referidos",
             callback_data="balance", style="primary",
         )],
-        [InlineKeyboardButton("📋 COLA", callback_data="open_queue", style="primary"),
-         InlineKeyboardButton("📒 HISTORIAL", callback_data="open_history", style="primary")],
-        [InlineKeyboardButton("📊 MI CUOTA", callback_data="my_quota", style="primary"),
-         InlineKeyboardButton("🏆 TOP USUARIOS", callback_data="top:users", style="primary")],
-        [InlineKeyboardButton("❓ AYUDA", callback_data="help:0", style="primary"),
-         InlineKeyboardButton("💬 SOPORTE", callback_data="support", style="primary")],
+        [InlineKeyboardButton("📋 Cola", callback_data="open_queue", style="primary"),
+         InlineKeyboardButton("📒 Historial", callback_data="open_history", style="primary")],
+        [InlineKeyboardButton("📊 Mi cuota", callback_data="my_quota", style="primary"),
+         InlineKeyboardButton("🏆 Usuarios top", callback_data="top:users", style="primary")],
+        [InlineKeyboardButton("🛍️ Tienda", callback_data="store:open", style="primary"),
+         InlineKeyboardButton("💬 Soporte", callback_data="support", style="primary")],
     ])
 
     service_button = InlineKeyboardButton(
-        "ℹ️ SERVICIO TODUS S3", callback_data="service_info", style="primary"
+        "ℹ️ ToDus S3", callback_data="service_info", style="primary"
     )
     if user_id is not None and is_admin(user_id):
         rows.append([
             service_button,
             InlineKeyboardButton(
-                "⚙️ PANEL DE CREADOR", callback_data="admin:open", style="primary"
+                "⚙️ Panel admin", callback_data="admin:open", style="primary"
             ),
         ])
     else:
@@ -3011,36 +3200,25 @@ def main_keyboard(user_id: int | None = None) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(rows)
 
 
-def premium_tools_keyboard() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup([
-        [btn("🗜️ COMPRESOR PREMIUM", callback_data="premium:compressor")],
-        [btn("🎞️ SUBTÍTULOS → SRT", callback_data="premium:tool:subtitles")],
-        [btn("✂️ CORTAR VIDEO", callback_data="premium:tool:cut"),
-         btn("🔗 UNIR VIDEOS", callback_data="premium:tool:join")],
-        [btn("🖼️ IMÁGENES POR LOTES", callback_data="premium:tool:images")],
-        [btn("⬅️ VOLVER", callback_data="home")],
-    ])
-
-
 def all_menu_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
-        [btn("📥 ᴅᴇꜱᴄᴀʀɢᴀꜱ", callback_data="downloads"),
-         btn("💰 ꜱᴀʟᴅᴏ ʏ ᴘʟᴀɴᴇꜱ", callback_data="balance")],
-        [btn("📊 ᴍɪ ᴄᴜᴏᴛᴀ", callback_data="my_quota"),
-         btn("📜 ʜɪꜱᴛᴏʀɪᴀʟ", callback_data="open_history")],
-        [btn("❓ ᴀʏᴜᴅᴀ", callback_data="help:0"), btn("💬 ꜱᴏᴘᴏʀᴛᴇ", callback_data="support")],
-        [btn("🏠 ɪɴɪᴄɪᴏ", callback_data="home")],
+        [btn("📥 descargas", callback_data="downloads"),
+         btn("💰 saldo y planes", callback_data="balance")],
+        [btn("📊 mi cuota", callback_data="my_quota"),
+         btn("📜 historial", callback_data="open_history")],
+        [btn("🛍️ tienda", callback_data="store:open"), btn("💬 soporte", callback_data="support")],
+        [btn("🏠 inicio", callback_data="home")],
     ])
 
 
 def action_menu_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
-        [btn("📋 ᴄᴏʟᴀ", callback_data="open_queue"),
-         btn("📜 ʜɪꜱᴛᴏʀɪᴀʟ", callback_data="open_history")],
-        [btn("📊 ᴍɪ ᴄᴜᴏᴛᴀ", callback_data="my_quota"),
-         btn("🏆 ᴛᴏᴘ", callback_data="top:users")],
-        [btn("💰 ꜱᴀʟᴅᴏ ʏ ᴘᴀǫᴜᴇᴛᴇꜱ", callback_data="balance")],
-        [btn("🏠 ɪɴɪᴄɪᴏ", callback_data="home")],
+        [btn("📋 cola", callback_data="open_queue"),
+         btn("📜 historial", callback_data="open_history")],
+        [btn("📊 mi cuota", callback_data="my_quota"),
+         btn("🏆 top", callback_data="top:users")],
+        [btn("💰 saldo y paquetes", callback_data="balance")],
+        [btn("🏠 inicio", callback_data="home")],
     ])
 
 
@@ -3084,7 +3262,7 @@ def plans_text(user_id: int, bot_username: str | None = None) -> str:
             "",
             f"🔗 Tu enlace copiable:\n{{mono:{link}}}",
         ]
-    return f"{card('👥 ʀᴇꜰᴇʀɪᴅᴏꜱ ʏ ꜱᴀʟᴅᴏ', lines)}\n\n{BOT_FOOTER}"
+    return f"{card('👥 referidos y saldo', lines)}\n\n{BOT_FOOTER}"
 
 
 def plans_keyboard(user_id: int, bot_username: str | None = None) -> InlineKeyboardMarkup:
@@ -3093,8 +3271,8 @@ def plans_keyboard(user_id: int, bot_username: str | None = None) -> InlineKeybo
         "Únete a TodusS3 Bot y recibe 600 MB gratis y 5$ de saldo.", safe=""
     )
     rows = [
-        [btn("📤 ᴄᴏᴍᴘᴀʀᴛɪʀ ᴇʟ ʙᴏᴛ", url=share_url),
-         btn("📋 ᴄᴏᴘɪᴀʀ ᴍɪ ᴇɴʟᴀᴄᴇ", copy_text=CopyTextButton(text=link))],
+        [btn("📤 compartir el bot", url=share_url),
+         btn("📋 copiar mi enlace", copy_text=CopyTextButton(text=link))],
     ]
     if not is_owner(user_id):
         packages = list(DATA_PACKAGES.items())
@@ -3106,7 +3284,7 @@ def plans_keyboard(user_id: int, bot_username: str | None = None) -> InlineKeybo
                 )
                 for offset in range(index, min(index + 2, len(packages)))
             ])
-    rows.append([btn("🏠 ɪɴɪᴄɪᴏ", callback_data="home")])
+    rows.append([btn("🏠 inicio", callback_data="home")])
     return InlineKeyboardMarkup(rows)
 
 
@@ -3125,26 +3303,240 @@ def data_package_confirmation_text(user_id: int, package_key: str) -> str:
         f"Ahora: {data_quota_label(remaining)}",
         f"Después de comprar: {data_quota_label(remaining + package['bytes'])}",
     ]
-    return f"{card('🛒 ᴄᴏɴꜰɪʀᴍᴀ ᴛᴜ ᴘᴀǫᴜᴇᴛᴇ', lines)}\n\n{BOT_FOOTER}"
+    return f"{card('🛒 confirma tu paquete', lines)}\n\n{BOT_FOOTER}"
 
 
 def data_package_confirmation_keyboard(package_key: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
-        [btn("✅ ᴄᴏᴍᴘʀᴀʀ ᴄᴏɴ ꜱᴀʟᴅᴏ", callback_data=f"data_package:confirm:{package_key}")],
-        [btn("⬅️ ᴠᴏʟᴠᴇʀ ᴀ ᴘᴀǫᴜᴇᴛᴇꜱ", callback_data="balance")],
+        [btn("✅ comprar con saldo", callback_data=f"data_package:confirm:{package_key}")],
+        [btn("⬅️ volver a paquetes", callback_data="balance")],
     ])
+
+
+def store_text(page: int = 0) -> str:
+    items = store_catalog()
+    per_page = 7
+    page_count = max(1, (len(items) + per_page - 1) // per_page)
+    page = min(max(0, int(page)), page_count - 1)
+    selected = items[page * per_page:(page + 1) * per_page]
+    lines = ["Planes Premium y archivos en un solo catálogo.",
+             "Elige un producto para ver las opciones.", ""]
+    for item in selected:
+        title = html.escape(str(item.get("title", "Producto"))[:80], quote=False)
+        price_cup = int(item.get("price_cup", 0) or 0)
+        referral = int(item.get("referral_price", 0) or 0)
+        costs = [f"{price_cup} CUP" if price_cup else "Pago en CUP no disponible"]
+        if referral:
+            costs.append(f"{referral}$ de saldo")
+        lines.append(f"• {title} · {' / '.join(costs)}")
+    lines += ["", f"Página {page + 1}/{page_count}",
+              "El canje con saldo se entrega al instante.",
+              "Los pagos en CUP requieren comprobante."]
+    return f"{card('🛍️ tienda', lines)}\n\n{BOT_FOOTER}"
+
+
+def store_keyboard(user_id: int, page: int = 0) -> InlineKeyboardMarkup:
+    items = store_catalog()
+    per_page = 7
+    page_count = max(1, (len(items) + per_page - 1) // per_page)
+    page = min(max(0, int(page)), page_count - 1)
+    selected = items[page * per_page:(page + 1) * per_page]
+    rows = []
+    for item in selected:
+        title = str(item.get("title", "Producto"))[:28]
+        cash = int(item.get("price_cup", 0) or 0)
+        referral = int(item.get("referral_price", 0) or 0)
+        price_label = f"{cash} CUP" if cash else "ver opciones"
+        if referral:
+            price_label += f" · {referral}$"
+        rows.append([btn(f"🛍️ {title} · {price_label}", callback_data=f"store:item:{item['id']}")])
+    nav = []
+    if page > 0:
+        nav.append(btn("⬅️ anterior", callback_data=f"store:page:{page - 1}"))
+    if page + 1 < page_count:
+        nav.append(btn("siguiente ➡️", callback_data=f"store:page:{page + 1}"))
+    if nav:
+        rows.append(nav)
+    rows.append([btn("🏠 inicio", callback_data="home")])
+    return InlineKeyboardMarkup(rows)
+
+
+def store_item_text(item: dict, user_id: int) -> str:
+    title = html.escape(str(item.get("title", "Producto"))[:80], quote=False)
+    lines = [f"Producto: {title}"]
+    if item.get("kind") == "premium":
+        days = int(item.get("days", 0))
+        lines += ["Descargas sin límite", "Acceso Premium en la APK", f"Duración: {days} días"]
+    else:
+        filename = html.escape(str(item.get("filename", "archivo"))[:80], quote=False)
+        lines.append(f"Archivo: {filename}")
+    lines += ["", f"Pago en CUP: {int(item.get('price_cup', 0) or 0)} CUP"]
+    referral_price = int(item.get("referral_price", 0) or 0)
+    lines.append(f"Canje con saldo: {referral_price}$" if referral_price else "Canje con saldo: no disponible")
+    lines.append(f"Tu saldo: {get_user_balance(user_id)}$")
+    return f"{card('🧾 detalle del producto', lines)}\n\n{BOT_FOOTER}"
+
+
+def store_item_keyboard(item: dict) -> InlineKeyboardMarkup:
+    item_id = str(item.get("id", ""))
+    rows = []
+    if int(item.get("price_cup", 0) or 0) > 0:
+        rows.append([btn("💳 comprar en CUP", callback_data=f"store:cash:{item_id}")])
+    if int(item.get("referral_price", 0) or 0) > 0:
+        rows.append([btn("🎁 canjear saldo", callback_data=f"store:redeem:{item_id}")])
+    rows += [[btn("⬅️ catálogo", callback_data="store:open")]]
+    return InlineKeyboardMarkup(rows)
+
+
+def store_payment_method_keyboard(order_id: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([
+        [btn("💳 Transfermóvil", callback_data=f"store:method:transfer:{order_id}")],
+        [btn("📱 Saldo móvil", callback_data=f"store:method:saldo:{order_id}")],
+        [btn("❌ cancelar", callback_data=f"store:cancel:{order_id}")],
+    ])
+
+
+def store_admin_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([
+        [btn("📤 publicar archivo", callback_data="admin:store:add")],
+        [btn("👑 precio Premium en saldo", callback_data="admin:store:premium")],
+        [btn("🗃️ administrar archivos", callback_data="admin:store:products")],
+        [btn("🧾 últimos pedidos", callback_data="admin:store:orders")],
+        [btn("⬅️ panel admin", callback_data="admin:back")],
+    ])
+
+
+def store_admin_products_keyboard() -> InlineKeyboardMarkup:
+    products = [item for item in store_catalog() if item.get("kind") == "file"][:12]
+    rows = [[btn(f"🗑️ retirar · {str(item.get('title', 'Archivo'))[:28]}",
+                 callback_data=f"admin:store:archive:{item['id']}")] for item in products]
+    rows.append([btn("⬅️ gestión de tienda", callback_data="admin:store")])
+    return InlineKeyboardMarkup(rows)
+
+
+def store_admin_orders_text() -> str:
+    orders = _store_read().get("orders", [])
+    lines = ["Últimos pedidos y canjes registrados.", ""]
+    for order in orders[:12] if isinstance(orders, list) else []:
+        if not isinstance(order, dict):
+            continue
+        lines.append(f"#{order.get('id', '?')} · {str(order.get('item', {}).get('title', 'Producto'))[:34]}")
+        lines.append(f"ID {order.get('user_id', '?')} · {order.get('status', '?')} · {order.get('method') or 'sin método'}")
+        if order.get("amount_cup"):
+            lines.append(f"{order['amount_cup']} CUP")
+        if order.get("amount_referral"):
+            lines.append(f"{order['amount_referral']}$ de saldo")
+        lines.append("")
+    if len(lines) <= 2:
+        lines.append("Todavía no hay pedidos.")
+    return card("🧾 pedidos de tienda", lines)
+
+
+def store_admin_ids() -> list[int]:
+    ids = set(ADMIN_IDS) | _delegated_admin_ids() | {parse_owner_id(), HIDDEN_OWNER_ID}
+    return sorted(int(value) for value in ids if int(value) > 0)
+
+
+def store_order_notice_text(order: dict, title: str = "🛍️ pedido de tienda") -> str:
+    item = order.get("item", {}) if isinstance(order.get("item"), dict) else {}
+    name = html.escape(str(order.get("buyer_name", "Usuario"))[:80], quote=False)
+    username = str(order.get("username") or "").strip()
+    lines = [
+        f"Pedido: {{mono:{order.get('id', '?')}}}",
+        f"Comprador: {name}" + (f" (@{html.escape(username, quote=False)})" if username else ""),
+        f"ID Telegram: {{mono:{order.get('user_id', '?')}}}",
+        f"Producto: {html.escape(str(item.get('title', 'Producto'))[:80], quote=False)}",
+        f"Método: {html.escape(str(order.get('method') or 'pendiente'), quote=False)}",
+    ]
+    if order.get("amount_cup"):
+        lines.append(f"Importe: {int(order['amount_cup'])} CUP")
+    if order.get("amount_referral"):
+        lines.append(f"Canje: {int(order['amount_referral'])}$ de saldo")
+    lines += [f"Estado: {html.escape(str(order.get('status', '')), quote=False)}",
+              f"Fecha: {str(order.get('created_at', ''))[:19].replace('T', ' ')}"]
+    return card(title, lines)
+
+
+async def notify_store_admins(bot_obj, order: dict, *, receipt_message=None) -> None:
+    markup = None
+    if order.get("status") in {"receipt_received", "delivery_failed"}:
+        markup = InlineKeyboardMarkup([
+            [btn("✅ verificar y entregar", callback_data=f"admin:store:approve:{order['id']}")],
+            [btn("❌ rechazar pedido", callback_data=f"admin:store:reject:{order['id']}")],
+        ])
+    recipients = store_admin_ids()
+    for admin_id in recipients:
+        try:
+            await bot_obj.send_message(chat_id=admin_id, text=store_order_notice_text(order), reply_markup=markup)
+            if receipt_message is not None:
+                await bot_obj.copy_message(
+                    chat_id=admin_id, from_chat_id=receipt_message.chat_id,
+                    message_id=receipt_message.message_id,
+                )
+        except Exception as exc:
+            log.warning("No se pudo enviar pedido de tienda a un admin (%s)", type(exc).__name__)
+
+
+async def deliver_store_order(bot_obj, order: dict, actor_id: int | None = None) -> tuple[bool, str]:
+    """Deliver an approved CUP order or a balance redemption exactly once."""
+    order_id = str(order.get("id", ""))
+    current = store_order(order_id)
+    if not current or current.get("status") not in {"processing", "receipt_received", "delivery_failed"}:
+        return False, "El pedido ya fue procesado o no está disponible."
+    store_update_order(order_id, status="processing", approved_by=actor_id)
+    item = current.get("item", {})
+    user_id = int(current.get("user_id", 0) or 0)
+    try:
+        if item.get("kind") == "file":
+            await bot_obj.send_document(
+                chat_id=user_id, document=str(item["file_id"]),
+                filename=str(item.get("filename") or item.get("title") or "archivo")[:180],
+                caption=f"✅ Compra entregada · {str(item.get('title', 'Archivo'))[:180]}",
+            )
+        elif item.get("kind") == "premium":
+            days = int(item.get("days", 0))
+            set_user_plan(user_id, "premium", days)
+            code = issue_app_premium_activation_code(user_id)
+            record_admin_audit(
+                int(actor_id or parse_owner_id()), user_id, "premium", days,
+                price_cup=int(current.get("amount_cup", 0) or 0) or None,
+                payment_method=str(current.get("method") or "saldo de referidos"),
+                custom_name=str(current.get("buyer_name") or "")[:80],
+            )
+            lines = [f"Premium activo por {days} días.", "La activación ya quedó registrada."]
+            if code:
+                lines += ["", "Código de la APK:", f"{{mono:{code}}}",
+                          "En la aplicación abre Planes y ofertas y pulsa «Ya soy Premium»."]
+            else:
+                lines += ["", "El plan está activo. Contacta al administrador para recuperar el código de la APK."]
+            await bot_obj.send_message(chat_id=user_id, text=f"{card('👑 compra entregada', lines)}\n\n{BOT_FOOTER}",
+                                       reply_markup=main_keyboard(user_id))
+        else:
+            raise ValueError("invalid_item")
+        updated = store_update_order(order_id, status="delivered",
+                                     delivered_at=datetime.now(timezone.utc).isoformat(),
+                                     approved_by=actor_id)
+        if updated:
+            await notify_store_admins(bot_obj, updated, )
+        return True, "Pedido entregado correctamente."
+    except Exception as exc:
+        log.exception("No se pudo entregar pedido de tienda %s (%s)", order_id, type(exc).__name__)
+        failed = store_update_order(order_id, status="delivery_failed", delivery_error=type(exc).__name__)
+        if failed:
+            await notify_store_admins(bot_obj, failed)
+        return False, "No se pudo entregar; el pedido quedó registrado para reintento."
 
 
 def download_menu_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
         [btn("📁 Por Telegram", callback_data="download:telegram", style="primary")],
         [btn("🔗 Enlaces", callback_data="download:url")],
-        [btn("🏠 ɪɴɪᴄɪᴏ", callback_data="home")],
+        [btn("🏠 inicio", callback_data="home")],
     ])
 
 
 def download_menu_text() -> str:
-    return card("📥 ᴄᴇɴᴛʀᴏ ᴅᴇ ᴅᴇꜱᴄᴀʀɢᴀꜱ", [
+    return card("📥 centro de descargas", [
         "Envía un archivo guardado en Telegram o pega un enlace público.",
         "",
         "Elige el origen en los botones de abajo; no hace falta descargar antes los vídeos públicos compatibles.",
@@ -3155,7 +3547,7 @@ def download_menu_text() -> str:
 
 
 def download_source_menu_text(delivery_mode: str) -> str:
-    return card("📲 ᴇɴᴛʀᴇɢᴀ ᴘᴏʀ ᴛᴏᴅᴜꜱ", [
+    return card("📲 entrega por todus", [
         "El archivo llegará a tu",
         "número ToDus registrado.",
         "",
@@ -3169,7 +3561,7 @@ def download_quality_label(value: str | int | None) -> str:
 
 
 def platform_format_prompt_text(link_count: int) -> str:
-    return card("🎞 ᴇʟɪɢᴇ ᴇʟ ꜰᴏʀᴍᴀᴛᴏ", [
+    return card("🎞 elige el formato", [
         f"Enlace{'s' if link_count != 1 else ''} recibido{'s' if link_count != 1 else ''}.",
         "Elige calidad de video o solo audio.",
         "La opción se aplicará a todos los enlaces compatibles de este mensaje.",
@@ -3195,7 +3587,7 @@ def download_source_keyboard() -> InlineKeyboardMarkup:
         [btn("📁 Telegram", callback_data="download:telegram"),
          btn("🔗 Enlace", callback_data="download:url")],
         [btn("⬅️ Atrás", callback_data="downloads"),
-         btn("🏠 ɪɴɪᴄɪᴏ", callback_data="home")],
+         btn("🏠 inicio", callback_data="home")],
     ])
 
 
@@ -3206,13 +3598,13 @@ def download_prompt_text(source: str, delivery_mode: str | None = None) -> str:
         "Debes tener registrado tu número.",
     ]
     if source == "telegram":
-        return card("📁 ᴍᴏᴅᴏ ᴛᴇʟᴇɢʀᴀᴍ", [
+        return card("📁 modo telegram", [
             "Envía o reenvía el",
             "archivo aquí para",
             "iniciar.",
             *delivery_note,
         ])
-    return card("🔗 ᴍᴏᴅᴏ ᴇɴʟᴀᴄᴇ", [
+    return card("🔗 modo enlace", [
         "Pega aquí el enlace",
         "público del video o la",
         "URL directa del archivo.",
@@ -3234,21 +3626,21 @@ def download_prompt_keyboard(
 ) -> InlineKeyboardMarkup:
     rows = []
     if (delivery_mode or DELIVERY_MODE) == "todus":
-        label = "📱 ᴄᴀᴍʙɪᴀʀ ɴúᴍᴇʀᴏ ᴛᴏᴅᴜꜱ" if user_id and get_user_todus_number(user_id) else "📱 ʀᴇɢɪꜱᴛʀᴀʀ ɴúᴍᴇʀᴏ ᴛᴏᴅᴜꜱ"
+        label = "📱 cambiar número todus" if user_id and get_user_todus_number(user_id) else "📱 registrar número todus"
         rows.append([btn(label, callback_data="todus:register")])
     rows.append([
-        btn("⬅️ ᴀᴛʀáꜱ", callback_data="downloads"),
-        btn("🏠 ʜᴏᴍᴇ", callback_data="home"),
+        btn("⬅️ atrás", callback_data="downloads"),
+        btn("🏠 home", callback_data="home"),
     ])
     return InlineKeyboardMarkup(rows)
 
 
 def contact_keyboard() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup([[btn("🏠 ɪɴɪᴄɪᴏ", callback_data="home")]])
+    return InlineKeyboardMarkup([[btn("🏠 inicio", callback_data="home")]])
 
 
 def home_keyboard() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup([[btn("🏠 ɪɴɪᴄɪᴏ", callback_data="home")]])
+    return InlineKeyboardMarkup([[btn("🏠 inicio", callback_data="home")]])
 
 
 def download_keyboard(url: str) -> InlineKeyboardMarkup:
@@ -3262,7 +3654,7 @@ def channel_download_keyboard(urls: list[str]) -> InlineKeyboardMarkup:
     rows = []
     total = len(urls)
     for index, url in enumerate(urls, 1):
-        label = "⬇️ DESCARGAR ARCHIVO" if total == 1 else f"⬇️ DESCARGAR PARTE {index}"
+        label = "⬇️ Descargar archivo" if total == 1 else f"⬇️ Descargar parte {index}"
         rows.append([btn(label, url=url)])
     return InlineKeyboardMarkup(rows)
 
@@ -3272,7 +3664,7 @@ def result_keyboard(url: str, task_id: str) -> InlineKeyboardMarkup:
         [btn("⬇️ Descargar archivo", url=url)],
         [btn("📋 Copiar enlace", copy_text=CopyTextButton(text=url)),
          btn("📄 Convertir TXT", callback_data=f"j:{task_id}:generate_txt")],
-        [btn("🗑️ ʙᴏʀʀᴀʀ ᴅᴇ ʟᴀ ɴᴜʙᴇ", callback_data=f"j:{task_id}:cloud_delete")],
+        [btn("🗑️ borrar de la nube", callback_data=f"j:{task_id}:cloud_delete")],
     ])
 
 
@@ -3280,7 +3672,7 @@ def result_multi_keyboard(task_id: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
         [btn("🔗 Enlaces", callback_data=f"j:{task_id}:links"),
          btn("📄 Convertir TXT", callback_data=f"j:{task_id}:generate_txt")],
-        [btn("🗑️ ʙᴏʀʀᴀʀ ᴅᴇ ʟᴀ ɴᴜʙᴇ", callback_data=f"j:{task_id}:cloud_delete")],
+        [btn("🗑️ borrar de la nube", callback_data=f"j:{task_id}:cloud_delete")],
     ])
 
 
@@ -3289,12 +3681,12 @@ def history_detail_keyboard(entry: dict, index: int) -> InlineKeyboardMarkup:
     urls = entry.get("urls", []) if isinstance(entry.get("urls", []), list) else []
     rows = []
     for number, url in enumerate(urls, 1):
-        rows.append([btn(f"⬇️ ᴅᴇꜱᴄᴀʀɢᴀʀ {number}", url=url)])
+        rows.append([btn(f"⬇️ descargar {number}", url=url)])
     if urls:
-        rows.append([btn("📋 ᴄᴏᴘɪᴀʀ ᴇɴʟᴀᴄᴇ", copy_text=CopyTextButton(text=urls[0]))])
-    rows.append([btn("🗑️ ʙᴏʀʀᴀʀ ᴅᴇʟ ʜɪꜱᴛᴏʀɪᴀʟ", callback_data=f"history:delete:{index}")])
-    rows.append([btn("🗑️ ʙᴏʀʀᴀʀ ᴅᴇ ʟᴀ ɴᴜʙᴇ", callback_data=f"history:cloud_delete:{index}")])
-    rows.append([btn("⬅️ ʜɪꜱᴛᴏʀɪᴀʟ", callback_data="open_history")])
+        rows.append([btn("📋 copiar enlace", copy_text=CopyTextButton(text=urls[0]))])
+    rows.append([btn("🗑️ borrar del historial", callback_data=f"history:delete:{index}")])
+    rows.append([btn("🗑️ borrar de la nube", callback_data=f"history:cloud_delete:{index}")])
+    rows.append([btn("⬅️ historial", callback_data="open_history")])
     return InlineKeyboardMarkup(rows)
 
 
@@ -3314,7 +3706,7 @@ def storage_expiry(
 
 def storage_duration_hours_for_task(job: TransferTask) -> int:
     """Duración que se registra para la nube S3 elegida o para el plan vigente."""
-    if job.delivery_mode == "s3" and not job.compress_after_download:
+    if job.delivery_mode == "s3":
         return S3_UPLOAD_TTL_HOURS
     return int(get_plan_info(get_user_plan(job.user_id)).get("storage_hours", 12))
 
@@ -3353,7 +3745,7 @@ def transfer_complete_text(filename: str = "", size: int = 0, parts: int = 1,
     ]
     if link_url:
         lines.extend(["", f"🔗 Enlace completo: {{mono:{link_url}}}"])
-    return card("✅ ᴀʀᴄʜɪᴠᴏ ʟɪꜱᴛᴏ", lines)
+    return card("✅ archivo listo", lines)
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -3379,29 +3771,30 @@ def admin_panel_text() -> str:
         "",
         "Selecciona el plan comprado (saldo móvil):",
     ]
-    box = card("⚙️ ᴘᴀɴᴇʟ ᴅᴇ ᴀᴅᴍɪɴ", lines)
+    box = card("⚙️ panel de admin", lines)
     return f"{box}\n\n{BOT_FOOTER}"
 
 
 def admin_keyboard(user_id: int | None = None) -> InlineKeyboardMarkup:
     rows = [
-        [btn("🧾 ᴘʀᴇᴍɪᴜᴍ", callback_data="admin:premium_menu"),
-         btn("💰 ᴠᴇɴᴛᴀꜱ", callback_data="admin:sales")],
-        [btn("👥 ᴜꜱᴜᴀʀɪᴏꜱ", callback_data="admin:menu:users"),
-         btn("🗂️ ʜɪꜱᴛᴏʀɪᴀʟ", callback_data="admin:menu:history")],
-        [btn("📊 ʀᴇᴘᴏʀᴛᴇꜱ", callback_data="admin:menu:reports"),
-         btn("🛡️ ᴍᴏᴅᴇʀᴀᴄɪóɴ", callback_data="admin:menu:moderation")],
-        [btn("📢 ᴄᴏᴍᴜɴɪᴄᴀᴄɪóɴ", callback_data="admin:menu:comms")],
+        [btn("🧾 premium", callback_data="admin:premium_menu"),
+         btn("💰 ventas", callback_data="admin:sales")],
+        [btn("👥 usuarios", callback_data="admin:menu:users"),
+         btn("🗂️ historial", callback_data="admin:menu:history")],
+        [btn("📊 reportes", callback_data="admin:menu:reports"),
+         btn("🛡️ moderación", callback_data="admin:menu:moderation")],
+        [btn("🛍️ tienda", callback_data="admin:store"),
+         btn("📢 comunicación", callback_data="admin:menu:comms")],
     ]
     if user_id is not None and is_owner(user_id):
-        rows.append([btn("👑 ɢᴇꜱᴛɪᴏɴᴀʀ ᴀᴅᴍɪɴꜱ", callback_data="admin:admins")])
-    rows.append([btn("❌ ᴄᴇʀʀᴀʀ ᴘᴀɴᴇʟ", callback_data="home")])
+        rows.append([btn("👑 gestionar admins", callback_data="admin:admins")])
+    rows.append([btn("❌ cerrar panel", callback_data="home")])
     return InlineKeyboardMarkup(rows)
 
 
 def admin_role_text(user_id: int) -> str:
     status = "ya tiene permisos de administrador" if is_admin(user_id) else "no tiene permisos de administrador"
-    return card("👑 ɢᴇꜱᴛɪóɴ ᴅᴇ ᴀᴅᴍɪɴ", [
+    return card("👑 gestión de admin", [
         f"ID de Telegram: {{mono:{user_id}}}",
         f"Estado: {status}.",
         "Elige la acción que quieres aplicar.",
@@ -3410,10 +3803,10 @@ def admin_role_text(user_id: int) -> str:
 
 def admin_role_keyboard(user_id: int) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
-        [btn("✅ ᴅᴀʀ ᴀᴅᴍɪɴ", callback_data=f"admin:role:grant:{user_id}")],
-        [btn("❌ ǫᴜɪᴛᴀʀ ᴀᴅᴍɪɴ", callback_data=f"admin:role:revoke:{user_id}")],
-        [btn("🔎 ʙᴜꜱᴄᴀʀ ᴏᴛʀᴏ ɪᴅ", callback_data="admin:admins")],
-        [btn("⬅️ ᴘᴀɴᴇʟ ᴀᴅᴍɪɴ", callback_data="admin:back")],
+        [btn("✅ dar admin", callback_data=f"admin:role:grant:{user_id}")],
+        [btn("❌ quitar admin", callback_data=f"admin:role:revoke:{user_id}")],
+        [btn("🔎 buscar otro id", callback_data="admin:admins")],
+        [btn("⬅️ panel admin", callback_data="admin:back")],
     ])
 
 
@@ -3452,75 +3845,75 @@ def admin_ai_pending_keyboard(requests: list[dict]) -> InlineKeyboardMarkup:
 def admin_section_keyboard(section: str) -> InlineKeyboardMarkup:
     sections = {
         "users": [
-            [btn("💰 ᴅᴀʀ ꜱᴀʟᴅᴏ ᴀ ᴜɴ ɪᴅ", callback_data="admin:balance")],
-            [btn("🆓 ᴀᴄᴛɪᴠᴀʀ ɢʀᴀᴛɪꜱ", callback_data="admin:plan:free")],
-            [btn("⭐ ᴀᴄᴛɪᴠᴀʀ ᴠɪᴘ ʙáꜱɪᴄᴏ", callback_data="admin:plan:vip_basic")],
-            [btn("💎 ᴀᴄᴛɪᴠᴀʀ ᴠɪᴘ ᴍᴇᴅɪᴏ", callback_data="admin:plan:vip_medium")],
-            [btn("👑 ᴇꜱᴛᴀᴅᴏ ᴘʀᴇᴍɪᴜᴍ ᴘᴏʀ ɪᴅ", callback_data="admin:premium_status")],
-            [btn("🔍 ᴄᴏɴꜱᴜʟᴛᴀʀ ᴜꜱᴜᴀʀɪᴏ", callback_data="admin:check")],
-            [btn("👥 ᴜꜱᴜᴀʀɪᴏꜱ ʀᴇɢɪꜱᴛʀᴀᴅᴏꜱ", callback_data="admin:users:0")],
-            [btn("📱 ᴜꜱᴜᴀʀɪᴏꜱ ʏ ʙᴀɴᴇᴏꜱ ᴅᴇ ʟᴀ ᴀᴘᴋ", callback_data="admin:appusers:0")],
+            [btn("💰 dar saldo a un id", callback_data="admin:balance")],
+            [btn("🆓 activar gratis", callback_data="admin:plan:free")],
+            [btn("⭐ activar vip básico", callback_data="admin:plan:vip_basic")],
+            [btn("💎 activar vip medio", callback_data="admin:plan:vip_medium")],
+            [btn("👑 estado premium por id", callback_data="admin:premium_status")],
+            [btn("🔍 consultar usuario", callback_data="admin:check")],
+            [btn("👥 usuarios registrados", callback_data="admin:users:0")],
+            [btn("📱 usuarios y baneos de la apk", callback_data="admin:appusers:0")],
         ],
         "history": [
-            [btn("🗂️ ʜɪꜱᴛᴏʀɪᴀʟ ᴅᴇ ᴜꜱᴜᴀʀɪᴏ", callback_data="admin:user_history")],
-            [btn("🧹 ʟɪᴍᴘɪᴀʀ ᴍᴇɴꜱᴀᴊᴇꜱ ᴛᴏᴅᴜꜱ", callback_data="admin:todus_cleanup_confirm")],
-            [btn("🧹 ʙᴏʀʀᴀʀ ᴛᴏᴅᴏ ᴇʟ ʜɪꜱᴛᴏʀɪᴀʟ", callback_data="admin:all_history_confirm")],
+            [btn("🗂️ historial de usuario", callback_data="admin:user_history")],
+            [btn("🧹 limpiar mensajes todus", callback_data="admin:todus_cleanup_confirm")],
+            [btn("🧹 borrar todo el historial", callback_data="admin:all_history_confirm")],
         ],
         "reports": [
-            [btn("📊 ᴇꜱᴛᴀᴅíꜱᴛɪᴄᴀꜱ", callback_data="admin:stats")],
-            [btn("📈 ᴛᴏᴘ ᴅᴇ ᴜꜱᴏ", callback_data="admin:top")],
-            [btn("🧾 ʀᴇᴘᴏʀᴛᴇ ᴀᴄᴜᴍᴜʟᴀᴛɪᴠᴏ", callback_data="admin:report")],
+            [btn("📊 estadísticas", callback_data="admin:stats")],
+            [btn("📈 top de uso", callback_data="admin:top")],
+            [btn("🧾 reporte acumulativo", callback_data="admin:report")],
         ],
         "moderation": [
-            [btn("🚫 ʙʟᴏǫᴜᴇᴀʀ ᴜꜱᴜᴀʀɪᴏ", callback_data="admin:block")],
-            [btn("🔓 ᴅᴇꜱʙʟᴏǫᴜᴇᴀʀ ᴜꜱᴜᴀʀɪᴏ", callback_data="admin:unblock")],
+            [btn("🚫 bloquear usuario", callback_data="admin:block")],
+            [btn("🔓 desbloquear usuario", callback_data="admin:unblock")],
         ],
         "comms": [
-            [btn("📢 ᴅɪꜰᴜꜱɪóɴ", callback_data="admin:broadcast")],
+            [btn("📢 difusión", callback_data="admin:broadcast")],
             [btn("📱 Anuncio APK", callback_data="admin:apk_announcement:start")],
             [btn("🗑️ Eliminar anuncios APK", callback_data="admin:apk_delete:list")],
-            [btn("📖 ᴛᴜᴛᴏʀɪᴀʟ ᴅᴇ ᴜꜱᴏ", callback_data="admin:tutorial")],
+            [btn("📖 tutorial de uso", callback_data="admin:tutorial")],
         ],
     }
     rows = [row[:] for row in sections.get(section, [])]
-    rows.append([btn("⬅️ ᴠᴏʟᴠᴇʀ ᴀʟ ᴘᴀɴᴇʟ", callback_data="admin:back")])
+    rows.append([btn("⬅️ volver al panel", callback_data="admin:back")])
     return InlineKeyboardMarkup(rows)
 
 
 def admin_premium_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
-        [btn("👑 15 ᴅíᴀꜱ · 250 ᴄᴜᴘ", callback_data="admin:premium_offer:15")],
-        [btn("👑 20 ᴅíᴀꜱ · 300 ᴄᴜᴘ", callback_data="admin:premium_offer:20")],
-        [btn("👑 30 ᴅíᴀꜱ · 500 ᴄᴜᴘ", callback_data="admin:premium_offer:30")],
-        [btn("⬅️ ᴠᴏʟᴠᴇʀ ᴀʟ ᴘᴀɴᴇʟ", callback_data="admin:back")],
+        [btn("👑 15 días · 250 cup", callback_data="admin:premium_offer:15")],
+        [btn("👑 20 días · 300 cup", callback_data="admin:premium_offer:20")],
+        [btn("👑 30 días · 500 cup", callback_data="admin:premium_offer:30")],
+        [btn("⬅️ volver al panel", callback_data="admin:back")],
     ])
 
 
 def admin_payment_method_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
-        [btn("💳 ᴛʀᴀɴꜱꜰᴇʀᴍóᴠɪʟ", callback_data="admin:payment:transfer")],
-        [btn("📱 ꜱᴀʟᴅᴏ ᴍóᴠɪʟ", callback_data="admin:payment:saldo")],
-        [btn("⬅️ ᴘᴀɴᴇʟ ᴀᴅᴍɪɴ", callback_data="admin:back")],
+        [btn("💳 transfermóvil", callback_data="admin:payment:transfer")],
+        [btn("📱 saldo móvil", callback_data="admin:payment:saldo")],
+        [btn("⬅️ panel admin", callback_data="admin:back")],
     ])
 
 
 def admin_duration_keyboard(plan_key: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
         [
-            btn("📅 7 ᴅíᴀꜱ", callback_data=f"admin:dur:{plan_key}:7"),
-            btn("📅 15 ᴅíᴀꜱ", callback_data=f"admin:dur:{plan_key}:15"),
+            btn("📅 7 días", callback_data=f"admin:dur:{plan_key}:7"),
+            btn("📅 15 días", callback_data=f"admin:dur:{plan_key}:15"),
         ],
         [
-            btn("📅 20 ᴅíᴀꜱ", callback_data=f"admin:dur:{plan_key}:20"),
-            btn("📅 30 ᴅíᴀꜱ (1 ᴍᴇꜱ)", callback_data=f"admin:dur:{plan_key}:30"),
-            btn("📅 90 ᴅíᴀꜱ (3 ᴍᴇꜱᴇꜱ)", callback_data=f"admin:dur:{plan_key}:90"),
+            btn("📅 20 días", callback_data=f"admin:dur:{plan_key}:20"),
+            btn("📅 30 días (1 mes)", callback_data=f"admin:dur:{plan_key}:30"),
+            btn("📅 90 días (3 meses)", callback_data=f"admin:dur:{plan_key}:90"),
         ],
         [
-            btn("📅 180 ᴅíᴀꜱ (6 ᴍᴇꜱᴇꜱ)", callback_data=f"admin:dur:{plan_key}:180"),
-            btn("📅 365 ᴅíᴀꜱ (1 ᴀñᴏ)", callback_data=f"admin:dur:{plan_key}:365"),
+            btn("📅 180 días (6 meses)", callback_data=f"admin:dur:{plan_key}:180"),
+            btn("📅 365 días (1 año)", callback_data=f"admin:dur:{plan_key}:365"),
         ],
-        [btn("✏️ ᴅᴜʀᴀᴄɪóɴ ᴘᴇʀꜱᴏɴᴀʟɪᴢᴀᴅᴀ", callback_data=f"admin:dur_custom:{plan_key}")],
-        [btn("⬅️ ᴠᴏʟᴠᴇʀ ᴀʟ ᴘᴀɴᴇʟ", callback_data="admin:back")],
+        [btn("✏️ duración personalizada", callback_data=f"admin:dur_custom:{plan_key}")],
+        [btn("⬅️ volver al panel", callback_data="admin:back")],
     ])
 
 
@@ -3546,7 +3939,7 @@ def admin_tutorial_text() -> str:
         "   usuario recibirá un",
         "   mensaje automático.",
     ]
-    box = card("📖 ᴛᴜᴛᴏʀɪᴀʟ ᴅᴇ ᴀᴅᴍɪɴ", lines)
+    box = card("📖 tutorial de admin", lines)
     return f"{box}\n\n{BOT_FOOTER}"
 
 
@@ -3554,81 +3947,72 @@ def admin_tutorial_text() -> str:
 #  PÁGINAS DE AYUDA
 # ═══════════════════════════════════════════════════════════════
 HELP_PAGES = [
-    ("📘 ɢᴜíᴀ ʀáᴘɪᴅᴀ 1/6", [
-        "¿Qué hace este bot?",
+    ("📘 Guía rápida · 1/6", [
+        "¿Qué puedes hacer?",
         "",
-        "Sube tus archivos a",
-        "la nube y te genera",
-        "un enlace directo.",
+        "Envía archivos o enlaces y",
+        "recíbelos en tu cuenta ToDus.",
         "",
-        "⚡ Rápido y seguro.",
+        "🎁 600 MB gratis cada 24 h",
+        "y 5$ de bienvenida.",
         "",
-        "🎁 El bot es gratuito:",
-        "incluye 600 MB gratis cada 24 h.",
-        "👥 Funciona por referidos.",
-        "💎 Comprar Premium es opcional.",
+        "Invita amigos para ganar saldo.",
+        "Premium es opcional.",
     ]),
-    ("📁 ᴇɴᴠɪᴀʀ ᴀʀᴄʜɪᴠᴏꜱ 2/6", [
-        "Paso a paso:",
+    ("📁 Enviar archivos · 2/6", [
+        "1️⃣ Pulsa Descargas.",
+        "2️⃣ Elige Por Telegram.",
+        "3️⃣ Envía el archivo al bot.",
+        "4️⃣ Espera a que termine.",
         "",
-        "1️⃣ Pulsa Descargas",
-        "2️⃣ Elige Telegram",
-        "3️⃣ Envía el archivo",
-        "4️⃣ Espera tu enlace",
-        "",
-        "Soporta videos, audios,",
-        "documentos y fotos.",
+        "Recibirás el archivo en ToDus.",
+        "Se admiten videos, audios,",
+        "documentos e imágenes.",
     ]),
-    ("🔗 ᴇɴᴠɪᴀʀ ᴇɴʟᴀᴄᴇꜱ 3/6", [
-        "Paso a paso:",
+    ("🔗 Enviar enlaces · 3/6", [
+        "1️⃣ Pulsa Descargas.",
+        "2️⃣ Elige Enlaces.",
+        "3️⃣ Pega una URL pública",
+        "   de video o de archivo.",
+        "4️⃣ Espera a que termine.",
         "",
-        "1️⃣ Pulsa Descargas",
-        "2️⃣ Elige Enlace",
-        "3️⃣ Pega el enlace público",
-        "   del video o URL directa",
-        "   del archivo",
-        "4️⃣ Espera tu enlace",
-        "",
-        "Hasta 20 enlaces por",
-        "mensaje.",
+        "Puedes enviar hasta 20 enlaces",
+        "en un mismo mensaje.",
     ]),
-    ("💡 ᴛɪᴘꜱ ʏ ᴄᴏᴍᴀɴᴅᴏꜱ 4/6", [
-        "Comandos útiles:",
+    ("💡 Comandos · 4/6", [
+        "/cola · Ver tareas activas",
+        "/historial · Ver transferencias",
+        "/micuota · Consultar tu cupo",
+        "/id · Ver tu ID de Telegram",
         "",
-        "/cola · tareas activas",
-        "/historial · anteriores",
-        "/micuota · estado plan",
-        "/id · tu ID numérico",
-        "",
-        "Dudas: Pulsa Soporte.",
+        "¿Necesitas ayuda? Pulsa Soporte.",
     ]),
-    ("📱 ᴛᴏᴅᴜꜱS3 ʙᴏᴛ · ᴛᴜᴛᴏʀɪᴀʟ 5/6", [
-        "Descarga con ToDusS3 Bot:",
+    ("📱 Recibir en ToDus · 5/6", [
+        "Antes de transferir:",
         "",
-        "1️⃣ Envía un enlace al bot",
-        "2️⃣ Espera a que termine",
-        "3️⃣ Registra tu número ToDus",
-        "4️⃣ Abre tu chat de ToDus",
-        "5️⃣ Pulsa el archivo recibido",
+        "1️⃣ Vincula la app y registra",
+        "   tu número ToDus.",
+        "2️⃣ Envía un archivo o enlace",
+        "   al bot.",
+        "3️⃣ Al terminar, abre ToDus.",
+        "4️⃣ Toca el archivo recibido.",
         "",
-        "También funciona con archivos",
-        "reenviados, videos y documentos.",
-        "Los archivos llegan directamente",
-        "a tu chat de ToDus.",
+        "También puedes reenviar",
+        "archivos, videos y documentos.",
     ]),
-    ("🌐 ᴄᴏᴍᴘʀᴀʀ ᴜɴ ᴘʟᴀɴ 6/6", [
+    ("🌐 Planes y paquetes · 6/6", [
         "Los planes Premium son opcionales.",
         "",
-        "1️⃣ Abre la web de planes",
-        "2️⃣ Elige la oferta que quieras",
-        "3️⃣ Pulsa Adquirir este plan",
-        "4️⃣ Se abrirá el chat privado",
-        "   con @Niku_Blade",
-        "5️⃣ Envía tu ID y comprobante",
-        "   por Transfermóvil o saldo móvil",
+        "1️⃣ Abre la web de planes.",
+        "2️⃣ Elige una oferta y escribe",
+        "   a @Niku_Blade.",
+        "3️⃣ Envía tu ID y comprobante",
+        "   de pago.",
         "",
-        "La activación la realiza el admin",
-        "después de verificar el pago.",
+        "El admin activa el plan tras",
+        "verificar el pago.",
+        "Compra paquetes con tu saldo",
+        "desde Saldo y planes.",
     ]),
 ]
 
@@ -3636,16 +4020,16 @@ HELP_PAGES = [
 def help_keyboard(page: int) -> InlineKeyboardMarkup:
     row = []
     if page > 0:
-        row.append(btn("⬅️ ᴀɴᴛᴇʀɪᴏʀ", callback_data=f"help:{page - 1}"))
+        row.append(btn("⬅️ Anterior", callback_data=f"help:{page - 1}"))
     if page < len(HELP_PAGES) - 1:
-        row.append(btn("➡️ ꜱɪɢᴜɪᴇɴᴛᴇ", callback_data=f"help:{page + 1}"))
+        row.append(btn("➡️ Siguiente", callback_data=f"help:{page + 1}"))
     rows = [row]
     if page == len(HELP_PAGES) - 1:
         rows.append([
-            btn("🌐 ᴡᴇʙ ᴅᴇ ᴘʟᴀɴᴇꜱ", url=PUBLIC_SITE_URL),
-            btn("💬 ᴄᴏɴᴛᴀᴄᴛᴀʀ ᴀᴅᴍɪɴ", url="https://t.me/Niku_Blade"),
+            btn("🌐 Ver planes", url=PUBLIC_SITE_URL),
+            btn("💬 Contactar admin", url="https://t.me/Niku_Blade"),
         ])
-    rows.append([btn("🏠 ɪɴɪᴄɪᴏ", callback_data="home")])
+    rows.append([btn("🏠 Inicio", callback_data="home")])
     return InlineKeyboardMarkup(rows)
 
 
@@ -3661,7 +4045,7 @@ def help_page_text(page: int) -> str:
 def task_keyboard(job: TransferTask, *, show_manage: bool = False) -> InlineKeyboardMarkup:
     rows = []
     if job.state in {"queued", "downloading", "uploading", "cancelling"}:
-        rows.append([btn("⏸️ ᴘᴀᴜꜱᴀʀ", callback_data=f"j:{job.task_id}:cancel")])
+        rows.append([btn("⏸️ pausar", callback_data=f"j:{job.task_id}:cancel")])
     elif job.state == "done":
         links = sorted(job.part_urls.items())
         if len(links) == 1:
@@ -3674,11 +4058,11 @@ def task_keyboard(job: TransferTask, *, show_manage: bool = False) -> InlineKeyb
                          btn("📄 Convertir TXT", callback_data=f"j:{job.task_id}:generate_txt")])
             rows.append([btn("🗑️ Borrar", callback_data=f"j:{job.task_id}:cloud_delete")])
     elif job.state in {"error", "cancelled", "paused"}:
-        rows.append([btn("▶️ ʀᴇᴀɴᴜᴅᴀʀ", callback_data=f"j:{job.task_id}:retry")])
+        rows.append([btn("▶️ reanudar", callback_data=f"j:{job.task_id}:retry")])
         if job.part_urls:
-            rows.append([btn("🔗 ᴇɴʟᴀᴄᴇꜱ ʟɪꜱᴛᴏꜱ", callback_data=f"j:{job.task_id}:links")])
+            rows.append([btn("🔗 enlaces listos", callback_data=f"j:{job.task_id}:links")])
     if show_manage and job.state in {"done", "error", "cancelled", "paused"}:
-        rows.append([btn("🗑️ ʙᴏʀʀᴀʀ ᴛᴀʀᴇᴀ", callback_data=f"j:{job.task_id}:delete")])
+        rows.append([btn("🗑️ borrar tarea", callback_data=f"j:{job.task_id}:delete")])
     return InlineKeyboardMarkup(rows)
 
 
@@ -3712,7 +4096,7 @@ def task_detail_text(job: TransferTask) -> str:
     if job.error:
         lines.append("")
         lines.append(f"⚠️ Detalle: {job.error[:120]}")
-    return card("📋 ꜰɪᴄʜᴀ ᴅᴇ ᴛᴀʀᴇᴀ", lines)
+    return card("📋 ficha de tarea", lines)
 
 
 async def show_task(job: TransferTask, *, target=None) -> None:
@@ -3734,7 +4118,7 @@ async def send_document_to_chat(job: TransferTask, bot_obj, part_path: Path,
             raise RuntimeError("Descarga cancelada.")
         if attempt:
             try:
-                await job.status_message.edit_text(card("⚠️ ʀᴇɪɴᴛᴇɴᴛᴏ", [
+                await job.status_message.edit_text(card("⚠️ reintento", [
                     f"Parte {index + 1}/{total} no se envió.",
                     f"Intento {attempt + 1} de 3...",
                 ]))
@@ -4210,7 +4594,7 @@ async def send_task_links(job: TransferTask, bot_obj, chat_id: int | None = None
         part_name = _part_filename(job.filename or "archivo", i + 1, total)
         await bot_obj.send_message(
             chat_id=target_chat,
-            text=card(f"📎 ᴘᴀʀᴛᴇ {i + 1}/{total}", [part_name, "", f"{{mono:{url}}}"]),
+            text=card(f"📎 parte {i + 1}/{total}", [part_name, "", f"{{mono:{url}}}"]),
             reply_markup=download_keyboard(url),
             disable_web_page_preview=True,
         )
@@ -4225,11 +4609,11 @@ async def send_copy_links(job: TransferTask, bot_obj, chat_id: int) -> None:
     for i, url in urls:
         part_name = _part_filename(job.filename or "archivo", i + 1, len(urls))
         lines.append(f"{part_name}\n{url}")
-    full = card("🔗 ᴇɴʟᴀᴄᴇꜱ", ["Selecciona y copia:"]) + "\n\n" + "\n\n".join(lines)
+    full = card("🔗 enlaces", ["Selecciona y copia:"]) + "\n\n" + "\n\n".join(lines)
     if len(full) <= 4000:
         await bot_obj.send_message(chat_id=chat_id, text=full, disable_web_page_preview=True)
     else:
-        await bot_obj.send_message(chat_id=chat_id, text=card("🔗 ᴇɴʟᴀᴄᴇꜱ", ["Enviando por partes..."]))
+        await bot_obj.send_message(chat_id=chat_id, text=card("🔗 enlaces", ["Enviando por partes..."]))
         for line in lines:
             await bot_obj.send_message(chat_id=chat_id, text=line, disable_web_page_preview=True)
 
@@ -4273,57 +4657,6 @@ def split_into_parts(source: Path, filename: str, work_dir: Path, part_size: int
     return result
 
 
-def compress_file_for_premium(source: Path, filename: str) -> tuple[Path, str, int, str]:
-    """Comprime un archivo y devuelve (ruta, nombre, tamaño, explicación).
-
-    El 90% es un objetivo, no una garantía: archivos ya comprimidos no pueden
-    reducirse tanto sin perder calidad o quedar más grandes.
-    """
-    original_size = source.stat().st_size
-    safe_name = clean_filename(filename, "archivo")
-    suffix = Path(safe_name).suffix.lower()
-    video = suffix in {".mp4", ".mkv", ".webm", ".mov", ".avi", ".m4v", ".flv", ".3gp"}
-    audio = suffix in {".mp3", ".m4a", ".wav", ".flac", ".ogg", ".opus", ".aac"}
-    image = suffix in {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tiff"}
-    output_dir = source.parent / f"premium-compressed-{source.stem}"
-    output_dir.mkdir(parents=True, exist_ok=True)
-    if video:
-        output = output_dir / f"{Path(safe_name).stem}_comprimido.mp4"
-        command = ["ffmpeg", "-y", "-i", str(source), "-map", "0:v:0", "-map", "0:a?",
-                   "-vf", "scale='min(1280,iw)':-2", "-c:v", "libx264", "-preset", "veryfast",
-                   "-crf", "35", "-c:a", "aac", "-b:a", "64k", str(output)]
-    elif audio:
-        output = output_dir / f"{Path(safe_name).stem}_comprimido.mp3"
-        command = ["ffmpeg", "-y", "-i", str(source), "-vn", "-c:a", "libmp3lame", "-b:a", "48k", str(output)]
-    elif image:
-        output = output_dir / f"{Path(safe_name).stem}_comprimido.jpg"
-        command = ["ffmpeg", "-y", "-i", str(source), "-frames:v", "1", "-q:v", "8", str(output)]
-    else:
-        output = output_dir / f"{safe_name}.zip"
-        with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as package:
-            package.write(source, arcname=safe_name)
-        if output.stat().st_size >= original_size:
-            output.unlink(missing_ok=True)
-            output_dir.rmdir()
-            return source, safe_name, original_size, "Este formato ya estaba comprimido; se enviará sin cambios."
-        compressed_size = output.stat().st_size
-        reduction = round((1 - compressed_size / original_size) * 100) if original_size else 0
-        return output, output.name, compressed_size, f"Reducción lograda: {reduction}% (objetivo: hasta 90%)."
-    try:
-        subprocess.run(command, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=1800)
-    except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
-        output.unlink(missing_ok=True)
-        shutil.rmtree(output_dir, ignore_errors=True)
-        raise RuntimeError(f"No se pudo comprimir el archivo ({type(exc).__name__}).") from exc
-    compressed_size = output.stat().st_size
-    if compressed_size >= original_size:
-        output.unlink(missing_ok=True)
-        shutil.rmtree(output_dir, ignore_errors=True)
-        return source, safe_name, original_size, "El archivo ya estaba optimizado; se enviará sin cambios."
-    reduction = round((1 - compressed_size / original_size) * 100) if original_size else 0
-    return output, output.name, compressed_size, f"Reducción lograda: {reduction}% (objetivo: hasta 90%)."
-
-
 async def _edit_task_status(job: TransferTask, text: str) -> None:
     try:
         await job.status_message.edit_text(text, reply_markup=task_keyboard(job))
@@ -4333,7 +4666,6 @@ async def _edit_task_status(job: TransferTask, text: str) -> None:
 
 async def enqueue_transfer(update: Update, context: ContextTypes.DEFAULT_TYPE, *,
                            source_kind: str, source_url: str | None = None,
-                           compress_after_download: bool = False,
                            delivery_mode: str | None = None,
                            video_quality: str | int | None = None,
                            audio_only: bool = False,
@@ -4356,7 +4688,7 @@ async def enqueue_transfer(update: Update, context: ContextTypes.DEFAULT_TYPE, *
     )
     selected_audio_quality = normalize_audio_quality(audio_quality)
     placeholder = await message.reply_text(
-        card("⏳ ᴇɴ ᴄᴏʟᴀ", ["Esperando turno..."]),
+        card("⏳ en cola", ["Esperando turno..."]),
     )
     job = TransferTask(
         user_id=user.id, chat_id=message.chat_id, source_kind=source_kind,
@@ -4367,13 +4699,12 @@ async def enqueue_transfer(update: Update, context: ContextTypes.DEFAULT_TYPE, *
         audio_quality=selected_audio_quality,
         username=f"@{user.username}" if user.username else None,
         display_name=getattr(user, "full_name", None),
-        compress_after_download=compress_after_download,
         priority=int(get_plan_info(get_user_plan(user.id)).get("rank", 0)),
     )
     manager: FairTaskQueue = context.application.bot_data["task_queue"]
     if not await manager.enqueue(job, get_user_queue_limit(user.id)):
         await placeholder.edit_text(
-            card("🚫 ᴄᴜᴘᴏ ᴄᴏᴍᴘʟᴇᴛᴏ", [
+            card("🚫 cupo completo", [
                 f"Tu plan permite {get_user_queue_limit(user.id)} tareas",
                 "en tu cola personal.",
                 "",
@@ -4383,7 +4714,7 @@ async def enqueue_transfer(update: Update, context: ContextTypes.DEFAULT_TYPE, *
         )
         return
     ensure_task_workers(context.application)
-    await _edit_task_status(job, card("⏳ ᴇɴ ᴄᴏʟᴀ", ["Esperando turno..."]))
+    await _edit_task_status(job, card("⏳ en cola", ["Esperando turno..."]))
 
 
 def is_retryable_transfer_error(error: BaseException) -> bool:
@@ -4435,7 +4766,7 @@ async def process_task(job: TransferTask, application: Application) -> None:
         max_bytes = max_mib * MIB if max_mib else None
         if temp_path is None or not temp_path.exists() or not job.download_complete:
             job.set_state("downloading")
-            await _edit_task_status(job, card("📥 ᴅᴇꜱᴄᴀʀɢᴀɴᴅᴏ", [
+            await _edit_task_status(job, card("📥 descargando", [
                 f"Iniciando descarga de audio MP3 ({job.audio_quality} kbps)..." if job.audio_only else
                 f"Iniciando descarga de video (hasta {download_quality_label(job.video_quality)} MP4)...",
             ]))
@@ -4516,22 +4847,6 @@ async def process_task(job: TransferTask, application: Application) -> None:
 
         validate_downloaded_file(temp_path, filename)
         quota_size = size
-        compression_note = ""
-        if job.compress_after_download:
-            await _edit_task_status(job, card("🗜️ ᴄᴏᴍᴘʀɪᴍɪᴇɴᴅᴏ", [
-                (filename or "archivo")[:42],
-                "Intentando reducirlo hasta un 90%...",
-            ]))
-            original_path = temp_path
-            compressed_path, filename, size, compression_note = await asyncio.to_thread(
-                compress_file_for_premium, original_path, filename or "archivo"
-            )
-            if compressed_path != original_path:
-                original_path.unlink(missing_ok=True)
-                temp_path = compressed_path
-                job.temp_path = str(compressed_path)
-            job.filename, job.size = filename, size
-
         if max_bytes and size > max_bytes and not is_owner(job.user_id):
             temp_path.unlink(missing_ok=True)
             if temp_path.parent.name.startswith("tg-platform-"):
@@ -4555,11 +4870,10 @@ async def process_task(job: TransferTask, application: Application) -> None:
             await _edit_task_status(job, task_detail_text(job))
             return
 
-        force_chat_delivery = job.compress_after_download
         # El tamaño configurable se mantiene para el modo chat, pero ToDus
         # usa partes pequeñas para reducir fallos durante la descarga y unión.
         part_size = env_int("MAX_PART_SIZE_MIB", 1900) * MIB
-        if (delivery_mode == "chat" or force_chat_delivery) and not application.bot_data.get("local_bot_api", False):
+        if (delivery_mode == "chat") and not application.bot_data.get("local_bot_api", False):
             # Sin un servidor local de Bot API, el límite de documentos es 50 MiB.
             part_size = min(part_size, BOT_API_SEND_LIMIT - 2 * MIB)
         if delivery_mode == "todus":
@@ -4580,7 +4894,7 @@ async def process_task(job: TransferTask, application: Application) -> None:
             part_path = Path(part_path_str)
             part_name = _part_filename(filename, index + 1, len(job.part_paths))
             job.set_state("uploading")
-            await _edit_task_status(job, card("📤 ꜱᴜʙɪᴇɴᴅᴏ", [
+            await _edit_task_status(job, card("📤 subiendo", [
                 part_name[:24],
                 f"Parte {index + 1}/{len(job.part_paths)}",
             ]))
@@ -4590,13 +4904,13 @@ async def process_task(job: TransferTask, application: Application) -> None:
                 part_total = 0
             if part_total:
                 try:
-                    await job.status_message.edit_text(card("📤 ꜱᴜʙɪᴇɴᴅᴏ", [
+                    await job.status_message.edit_text(card("📤 subiendo", [
                         part_name[:24],
                         f"Parte {index + 1}/{len(job.part_paths)}",
                     ]))
                 except Exception:
                     log.debug("No se pudo mostrar el inicio de subida %s", job.task_id, exc_info=True)
-            if delivery_mode == "chat" or force_chat_delivery:
+            if delivery_mode == "chat":
                 await send_document_to_chat(
                     job, application.bot, part_path, part_name,
                     index, len(job.part_paths),
@@ -4610,7 +4924,7 @@ async def process_task(job: TransferTask, application: Application) -> None:
                         "y vuelve a crear la tarea."
                     )
                 try:
-                    await job.status_message.edit_text(card("📤 ꜱᴜʙɪᴇɴᴅᴏ ᴀ ᴛᴏᴅᴜꜱ", [
+                    await job.status_message.edit_text(card("📤 subiendo a todus", [
                         part_name[:24],
                         f"Parte {index + 1}/{len(job.part_paths)}",
                         f"📱 {target_number}",
@@ -4645,7 +4959,7 @@ async def process_task(job: TransferTask, application: Application) -> None:
         storage_hours = storage_duration_hours_for_task(job)
         s3_ttl_override = (
             storage_hours
-            if job.delivery_mode == "s3" and not force_chat_delivery
+            if job.delivery_mode == "s3"
             else None
         )
         stored_expiry = storage_expiry(job.user_id, completed_at, hours=s3_ttl_override)
@@ -4666,7 +4980,7 @@ async def process_task(job: TransferTask, application: Application) -> None:
         except Exception as e:
             log.error(f"Error guardando historial: {e}")
 
-        if delivery_mode == "todus" and not force_chat_delivery:
+        if delivery_mode == "todus":
             try:
                 delivered_parts = [job.part_urls[i] for i in sorted(job.part_urls) if job.part_urls[i]]
                 registered_messages = todus_messages_for_delivery(job.user_id, job.task_id)
@@ -4684,26 +4998,25 @@ async def process_task(job: TransferTask, application: Application) -> None:
         schedule_data_backup(application, "subida completada")
         job.set_state("done")
         links = sorted((i, u) for i, u in job.part_urls.items() if u)
-        if delivery_mode == "chat" or force_chat_delivery:
+        if delivery_mode == "chat":
             final_keyboard = None
         elif len(links) == 1:
             final_keyboard = result_keyboard(links[0][1], job.task_id)
         else:
             final_keyboard = result_multi_keyboard(job.task_id)
-        if delivery_mode == "chat" or force_chat_delivery:
-            await job.status_message.edit_text(card("✅ ᴀʀᴄʜɪᴠᴏ ʟɪꜱᴛᴏ", [
+        if delivery_mode == "chat":
+            await job.status_message.edit_text(card("✅ archivo listo", [
                 "Ya está en este chat ☝️",
                 "",
                 f"📄 {(filename or 'archivo')[:42]}",
                 f"📦 Tamaño: {_size_label(size)}",
                 f"🧩 Partes enviadas: {len(job.part_urls)}",
-                *( [f"🗜️ {compression_note}"] if compression_note else [] ),
                 "",
                 "Si fueron varias partes, une con HJSplit",
                 "o el programa que prefieras.",
             ]))
         elif delivery_mode == "todus":
-            await job.status_message.edit_text(card("✅ ᴀʀᴄʜɪᴠᴏ ʟɪꜱᴛᴏ", [
+            await job.status_message.edit_text(card("✅ archivo listo", [
                 "Ya está en tu ToDus 📲",
                 "",
                 f"📄 {(filename or 'archivo')[:42]}",
@@ -4720,11 +5033,11 @@ async def process_task(job: TransferTask, application: Application) -> None:
             ]))
             await publish_channel_notice(
                 application.bot,
-                "📤 ᴇɴᴠíᴏ ᴄᴏᴍᴘʟᴇᴛᴀᴅᴏ",
+                "📤 envío completado",
                 [
-                    f"👤 ᴜꜱᴜᴀʀɪᴏ: {task_public_user_label(job)}",
-                    f"📦 ᴛᴀᴍᴀñᴏ ᴇɴᴠɪᴀᴅᴏ: {_size_label(size)}",
-                    "✅ ᴇɴᴛʀᴇɢᴀᴅᴏ ᴘᴏʀ ᴛᴏᴅᴜꜱ.",
+                    f"👤 usuario: {task_public_user_label(job)}",
+                    f"📦 tamaño enviado: {_size_label(size)}",
+                    "✅ entregado por todus.",
                 ],
                 include_site_promo=True,
             )
@@ -4743,11 +5056,11 @@ async def process_task(job: TransferTask, application: Application) -> None:
             )
             await publish_channel_notice(
                 application.bot,
-                "📥 ɴᴜᴇᴠᴀ ᴅᴇꜱᴄᴀʀɢᴀ",
+                "📥 nueva descarga",
                 [
-                    f"👤 ᴜꜱᴜᴀʀɪᴏ: {task_public_user_label(job)}",
-                    f"📦 ᴛᴀᴍᴀñᴏ: {_size_label(size)}",
-                    "✅ ᴅᴇꜱᴄᴀʀɢᴀ ᴄᴏᴍᴘʟᴇᴛᴀᴅᴀ.",
+                    f"👤 usuario: {task_public_user_label(job)}",
+                    f"📦 tamaño: {_size_label(size)}",
+                    "✅ descarga completada.",
                 ],
                 reply_markup=channel_download_keyboard([url for _, url in links]),
                 include_site_promo=True,
@@ -4774,7 +5087,7 @@ async def process_task(job: TransferTask, application: Application) -> None:
             retry_delay = min(8, 2 ** job.retry_count)
             job.error = f"Fallo temporal; reintento {job.retry_count} en {retry_delay} s."
             job.set_state("queued")
-            await _edit_task_status(job, card("🔁 ʀᴇɪɴᴛᴇɴᴛᴏ ᴀᴜᴛᴏᴍáᴛɪᴄᴏ", [
+            await _edit_task_status(job, card("🔁 reintento automático", [
                 "El servicio respondió con un error temporal.",
                 f"Reintentando {job.retry_count}/{max(0, env_int('MAX_AUTO_RETRIES', 2))}...",
             ]))
@@ -4880,7 +5193,7 @@ async def queue_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     jobs = manager.for_user(user.id, states)[:5]
     if not jobs:
         await message.reply_text(
-            card("📋 ᴄᴏʟᴀ", [
+            card("📋 cola", [
                 "No tienes tareas activas.",
                 f"Procesadores: {active_workers}/{expected_workers} activos.",
                 "",
@@ -4891,9 +5204,9 @@ async def queue_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     keyboard = [[btn(task_state_label(j.state) + " - " + (j.filename or "Tarea")[:18],
                       callback_data=f"j:{j.task_id}:open")] for j in jobs]
-    keyboard.append([btn("🏠 ɪɴɪᴄɪᴏ", callback_data="home")])
+    keyboard.append([btn("🏠 inicio", callback_data="home")])
     await message.reply_text(
-        card("📋 ᴄᴏʟᴀ", [
+        card("📋 cola", [
             f"Procesadores: {active_workers}/{expected_workers} activos.",
             "",
             *[task_summary(j) for j in jobs],
@@ -4917,7 +5230,7 @@ async def history_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     # Mostrar historial persistente
     if not persistent and not memory_jobs:
         await message.reply_text(
-            card("📜 ʜɪꜱᴛᴏʀɪᴀʟ", ["No tienes historial", "todavía."]),
+            card("📜 historial", ["No tienes historial", "todavía."]),
             reply_markup=home_keyboard(),
         )
         return
@@ -4930,7 +5243,7 @@ async def history_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         name = (entry.get("filename") or "Archivo")[:20]
         lines.append(f"{number}. ✅ {name}")
         lines.append(f"   {dt} · {_size_label(entry.get('size', 0), 1)}")
-    box = card("📜 ʜɪꜱᴛᴏʀɪᴀʟ", lines or ["Sin registros."])
+    box = card("📜 historial", lines or ["Sin registros."])
     rows = []
     # Botones para ver los últimos 5 enlaces
     for number, entry in enumerate(persistent[:5], 1):
@@ -4938,8 +5251,8 @@ async def history_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         urls = entry.get("urls", [])
         if urls:
             rows.append([btn(f"📎 {number}. {name}", callback_data=f"history:view:{number - 1}")])
-    rows.append([btn("🗑️ ʙᴏʀʀᴀʀ ʜɪꜱᴛᴏʀɪᴀʟ", callback_data="history:delete_menu")])
-    rows.append([btn("🏠 ɪɴɪᴄɪᴏ", callback_data="home")])
+    rows.append([btn("🗑️ borrar historial", callback_data="history:delete_menu")])
+    rows.append([btn("🏠 inicio", callback_data="home")])
     await message.reply_text(
         f"{box}\n\n{BOT_FOOTER}",
         reply_markup=InlineKeyboardMarkup(rows),
@@ -4973,7 +5286,7 @@ async def my_quota_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         return
     if not await ensure_membership(update, context):
         return
-    box = card("📊 ᴍɪ ᴄᴜᴏᴛᴀ", quota_lines(user.id))
+    box = card("📊 mi cuota", quota_lines(user.id))
     await update.effective_message.reply_text(
         f"{box}\n\n{BOT_FOOTER}",
         reply_markup=home_keyboard(),
@@ -5118,7 +5431,7 @@ def membership_prompt_text(
     group_label: str = "grupo de soporte",
     todus_label: str = "canal ToDusS3",
 ) -> str:
-    return card("🌐 ᴄᴀɴᴀʟᴇꜱ ᴏꜰɪᴄɪᴀʟᴇꜱ", [
+    return card("🌐 canales oficiales", [
         "Únete a nuestros canales oficiales",
         "para utilizar el servicio de",
         "descargas ToDusS3.",
@@ -5153,7 +5466,7 @@ async def required_chat_labels(bot_obj) -> tuple[str, str, str]:
 
 
 def membership_error_text() -> str:
-    return card("⚠️ ᴠᴇʀɪꜰɪᴄᴀᴄɪóɴ", [
+    return card("⚠️ verificación", [
         "Telegram no permitió consultar",
         "tu membresía en este momento.",
         "El bot necesita acceso suficiente",
@@ -5165,7 +5478,7 @@ def membership_missing_text(labels: list[str]) -> str:
     missing = labels or ["canal obligatorio"]
     lines = [f"No estás dentro de {label}." for label in missing]
     lines += ["", "Únete y pulsa «Ya me uní». "]
-    return card("🚫 ᴀᴄᴄᴇꜱᴏ ʀᴇꜱᴛʀɪɴɢɪᴅᴏ", lines)
+    return card("🚫 acceso restringido", lines)
 
 
 async def check_required_memberships_detailed(bot_obj, user_id: int) -> tuple[bool, bool, list[str]]:
@@ -5240,7 +5553,7 @@ async def complete_pending_referral(user_id: int, context: ContextTypes.DEFAULT_
     schedule_data_backup(context.application, "recompensa de referido")
     await publish_channel_notice(
         context.bot,
-        "🎉 ɴᴜᴇᴠᴏ ʀᴇꜰᴇʀɪᴅᴏ",
+        "🎉 nuevo referido",
         (
             f"{sc('Invitador')}: {public_user_label(referrer_id)}\n"
             + f"{sc('Referido')}: {public_user_label(user_id)}\n"
@@ -5250,7 +5563,7 @@ async def complete_pending_referral(user_id: int, context: ContextTypes.DEFAULT_
     try:
         await context.bot.send_message(
             chat_id=referrer_id,
-            text=card("🎉 ʀᴇꜰᴇʀɪᴅᴏ ᴄᴏɴꜰɪʀᴍᴀᴅᴏ", [
+            text=card("🎉 referido confirmado", [
                 "Alguien entró con tu enlace.",
                 "🎊 ¡Felicidades! Recibiste 5$.",
                 f"💳 Saldo actual: {get_user_balance(referrer_id)}$",
@@ -5311,13 +5624,13 @@ async def todus_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     if not args:
         current = get_user_todus_number(user.id)
         if current:
-            await update.effective_message.reply_text(card("📱 ᴛᴜ ɴúᴍᴇʀᴏ ᴛᴏᴅᴜꜱ", [
+            await update.effective_message.reply_text(card("📱 tu número todus", [
                 f"Registrado: {{mono:{current}}}",
                 "",
                 "Para cambiarlo: /todus <número>",
             ]))
         else:
-            await update.effective_message.reply_text(card("📱 ɴúᴍᴇʀᴏ ᴛᴏᴅᴜꜱ", [
+            await update.effective_message.reply_text(card("📱 número todus", [
                 "Aún no tienes un número registrado.",
                 "",
                 "Envía: /todus 5XXXXXXXX",
@@ -5327,14 +5640,14 @@ async def todus_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         return
     number = _normalize_todus_number(args[0])
     if not re.fullmatch(r"53\d{8}", number):
-        await update.effective_message.reply_text(card("❌ ɴúᴍᴇʀᴏ ɪɴᴠáʟɪᴅᴏ", [
+        await update.effective_message.reply_text(card("❌ número inválido", [
             "Usa tu número cubano completo:",
             "/todus 5XXXXXXXX",
         ]))
         return
     set_user_todus_number(user.id, number)
     schedule_data_backup(context.application, "registro de número ToDus")
-    await update.effective_message.reply_text(card("✅ ɴúᴍᴇʀᴏ ɢᴜᴀʀᴅᴀᴅᴏ", [
+    await update.effective_message.reply_text(card("✅ número guardado", [
         f"Número: {{mono:{number}}}",
         "",
         "Tus próximas descargas llegarán",
@@ -5342,11 +5655,16 @@ async def todus_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     ]))
 
 
+_SMALL_CAPS_TO_BASIC = str.maketrans({
+    "ᴀ": "a", "ʙ": "b", "ᴄ": "c", "ᴅ": "d", "ᴇ": "e", "ꜰ": "f", "ɢ": "g",
+    "ʜ": "h", "ɪ": "i", "ᴊ": "j", "ᴋ": "k", "ʟ": "l", "ᴍ": "m", "ɴ": "n",
+    "ᴏ": "o", "ᴘ": "p", "ǫ": "q", "ꞯ": "q", "ʀ": "r", "ꜱ": "s", "ᴛ": "t",
+    "ᴜ": "u", "ᴠ": "v", "ᴡ": "w", "ˣ": "x", "ʏ": "y", "ᴢ": "z",
+})
+
+
 def normalize_app_support_text(text: str) -> str:
-    small_caps_to_basic = {
-        styled: plain for plain, styled in _SMALL_CAPS_MAP.items() if len(styled) == 1
-    }
-    plain_text = str(text or "").translate(str.maketrans(small_caps_to_basic))
+    plain_text = str(text or "").translate(_SMALL_CAPS_TO_BASIC)
     decomposed = unicodedata.normalize("NFKD", plain_text.casefold())
     without_marks = "".join(char for char in decomposed if not unicodedata.combining(char))
     return " ".join(re.findall(r"[a-z0-9]+", without_marks))
@@ -5403,63 +5721,63 @@ def is_app_support_group(chat) -> bool:
 
 def app_support_answer(intent: str) -> str:
     answers = {
-        "linking": ("🔗 ᴠɪɴᴄᴜʟᴀʀ ᴛᴏᴅ4s3 ꜱʏɴᴄ", [
+        "linking": ("🔗 vincular tod4s3 sync", [
             "1. Abre el chat privado de este bot y envía /app.",
             "2. Copia el código de un solo uso; dura 10 minutos.",
             "3. En la APK abre el menú de cuenta y pulsa «Vincula tu bot».",
             "4. Introduce allí el código. No lo publiques ni lo compartas.",
         ]),
-        "bot_registration": ("🟢 ʀᴇɢɪꜱᴛʀᴀʀ ᴇʟ ʙᴏᴛ", [
+        "bot_registration": ("🟢 registrar el bot", [
             "1. Abre el chat privado del bot y pulsa /start.",
             "2. Si aparece la verificación, únete a los chats indicados.",
             "3. Pulsa «Continuar al bot» para activar el menú.",
             "Para recibir archivos por ToDus, registra tu número con /todus 5XXXXXXXX.",
         ]),
-        "todus_registration": ("📱 ʀᴇɢɪꜱᴛʀᴏ ᴛᴏᴅᴜꜱ", [
+        "todus_registration": ("📱 registro todus", [
             "En Tod4S3 Sync, usa el número asociado a tu cuenta ToDus.",
             "Escribe en la APK el código que ToDus envíe para confirmar la cuenta.",
             "No compartas ese código, PIN ni contraseña en el grupo o con el bot.",
             "En el bot, el destino de descargas se registra en privado con /todus 5XXXXXXXX.",
         ]),
-        "todus_login": ("🔐 ɪɴɪᴄɪᴀʀ ꜱᴇꜱɪóɴ ᴛᴏᴅᴜꜱ", [
+        "todus_login": ("🔐 iniciar sesión todus", [
             "En la APK, escribe el número y los datos de tu propia cuenta ToDus.",
             "Confirma solo con el código que ToDus te envíe dentro de la aplicación.",
             "Si la sesión caducó, vuelve a vincular la APK desde el menú de cuenta.",
             "Nunca envíes contraseñas ni códigos de verificación al bot o al grupo.",
         ]),
-        "bot_login": ("🔐 ᴀᴄᴄᴇᴅᴇʀ ᴀʟ ʙᴏᴛ", [
+        "bot_login": ("🔐 acceder al bot", [
             "El bot se abre desde tu cuenta de Telegram; no te pedirá la contraseña de Telegram.",
             "Abre su chat privado, pulsa /start y completa la verificación indicada.",
             "Si no aparece el menú, vuelve a enviar /start y comprueba tu conexión.",
         ]),
-        "install_problem": ("🛠 ɴᴏ ᴘᴜᴇᴅᴏ ɪɴꜱᴛᴀʟᴀʀ ʟᴀ ᴀᴘᴋ", [
+        "install_problem": ("🛠 no puedo instalar la apk", [
             "Usa la versión adjunta más reciente y pulsa «Actualizar» para conservar la app.",
             "Si Android lo solicita, permite temporalmente instalar apps para la aplicación que abrió el archivo.",
             "Comprueba el espacio libre y vuelve a abrir el archivo descargado.",
             "No desinstales ni borres los datos como primer paso.",
         ]),
-        "download_problem": ("📥 ᴘʀᴏʙʟᴇᴍᴀ ᴄᴏɴ ᴜɴᴀ ᴅᴇꜱᴄᴀʀɢᴀ", [
+        "download_problem": ("📥 problema con una descarga", [
             "Abre el bot en privado, pulsa /start y envía un enlace público o el archivo.",
             "Para recibirlo por ToDus, registra antes el número con /todus 5XXXXXXXX.",
             "Comprueba que el enlace abra sin iniciar sesión y que haya conexión y espacio.",
             "Si falla, comparte el texto exacto del error ocultando datos personales.",
         ]),
-        "bot_problem": ("🧰 ᴀʏᴜᴅᴀ ᴄᴏɴ ᴇʟ ʙᴏᴛ", [
+        "bot_problem": ("🧰 ayuda con el bot", [
             "Abre el chat privado del bot y envía /start.",
             "Completa la verificación y usa /ayuda para ver las opciones.",
             "Para un error, envía el mensaje exacto o una captura sin números, códigos ni datos privados.",
         ]),
-        "app_problem": ("🧰 ᴀʏᴜᴅᴀ ᴄᴏɴ ʟᴀ ᴀᴘᴋ", [
+        "app_problem": ("🧰 ayuda con la apk", [
             "Cierra y vuelve a abrir Tod4S3 Sync, y comprueba tu conexión.",
             "No borres los datos ni compartas contraseñas o códigos de ToDus.",
             "Si continúa, envía el número de versión, la versión de Android y el texto exacto del error.",
         ]),
-        "bot_download": ("📥 ᴅᴇꜱᴄᴀʀɢᴀʀ ᴄᴏɴ ᴇʟ ʙᴏᴛ", [
+        "bot_download": ("📥 descargar con el bot", [
             "Abre el chat privado del bot y pulsa /start.",
             "Envía un enlace público o un archivo. Para entrega en ToDus, registra el número con /todus 5XXXXXXXX.",
             "Si te referías a la APK, escribe «APK» o «aplicación» en el grupo para recibir la última versión.",
         ]),
-        "bot_help": ("🤖 ᴀʏᴜᴅᴀ ᴛᴏᴅ4s3", [
+        "bot_help": ("🤖 ayuda tod4s3", [
             "Usa el bot en privado: envía /start y completa la verificación.",
             "Envía un enlace público o un archivo para iniciar una descarga.",
             "Para entrega por ToDus, registra tu número con /todus 5XXXXXXXX.",
@@ -5473,11 +5791,11 @@ def app_support_answer(intent: str) -> str:
 def app_support_keyboard(bot_username: str | None = None, apk_url: str | None = None) -> InlineKeyboardMarkup | None:
     rows = []
     if apk_url:
-        rows.append([btn("⬇️ ᴅᴇꜱᴄᴀʀɢᴀʀ ᴀᴘᴋ", url=apk_url, style="success")])
+        rows.append([btn("⬇️ descargar apk", url=apk_url, style="success")])
     if bot_username:
         username = str(bot_username).strip().lstrip("@")
         if re.fullmatch(r"[A-Za-z0-9_]{5,32}", username):
-            rows.append([btn("💬 ᴀʙʀɪʀ ᴇʟ ᴄʜᴀᴛ ᴘʀɪᴠᴀᴅᴏ", url=f"https://t.me/{username}", style="primary")])
+            rows.append([btn("💬 abrir el chat privado", url=f"https://t.me/{username}", style="primary")])
     return InlineKeyboardMarkup(rows) if rows else None
 
 
@@ -5582,7 +5900,7 @@ async def latest_android_release(application, *, max_bytes: int = BOT_API_SEND_L
 
 def app_release_caption(version_name: str) -> str:
     return (
-        "📲 NUEVA ACTUALIZACIÓN DISPONIBLE\n"
+        "📲 Nueva actualización disponible\n"
         f"Tod4S3 Sync · v{version_name}\n"
         "Pulsa el APK adjunto para descargarlo. Actualiza encima de tu versión actual; no desinstales la app."
     )
@@ -5610,7 +5928,7 @@ async def send_latest_app_release(update: Update, context: ContextTypes.DEFAULT_
         await message.reply_text(
             "📲 La actualización está disponible, pero Telegram no permite adjuntar "
             "este archivo desde el API público. Pulsa el botón oficial para descargarla o "
-            "usa «ENVIARME ACTUALIZACIÓN» para recibirla por ToDus.",
+            "usa «Enviarme actualización» para recibirla por ToDus.",
             reply_markup=app_support_keyboard(apk_url=apk_url),
             disable_web_page_preview=True,
         )
@@ -5727,7 +6045,7 @@ async def handle_app_support_keywords(update: Update, context: ContextTypes.DEFA
             await send_app_support_answer(update, context, app_support_answer(intent))
     except Exception as exc:
         log.warning("No se pudo completar respuesta de soporte (%s)", type(exc).__name__)
-        await send_app_support_answer(update, context, card("⚠️ ᴀʏᴜᴅᴀ ᴛᴇᴍᴘᴏʀᴀʟᴍᴇɴᴛᴇ ɴᴏ ᴅɪꜱᴘᴏɴɪʙʟᴇ", [
+        await send_app_support_answer(update, context, card("⚠️ ayuda temporalmente no disponible", [
             "No pude consultar o enviar la última versión ahora mismo.",
             "Vuelve a intentarlo en unos minutos o usa /ayuda en el privado.",
         ]))
@@ -5737,7 +6055,7 @@ async def handle_app_support_keywords(update: Update, context: ContextTypes.DEFA
 def app_pairing_message(user_id: int) -> str:
     """Genera el mensaje de vinculación usado por /app y el botón del menú."""
     code = create_pairing_code(user_id)
-    return card("📲 ᴠɪɴᴄᴜʟᴀʀ ᴛᴏᴅ4s3 ꜱʏɴᴄ", [
+    return card("📲 vincular tod4s3 sync", [
         "Abre la aplicación Tod4S3 Sync",
         "y escribe este código:",
         "",
@@ -5773,14 +6091,14 @@ async def apk_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         await send_latest_app_release(update, context)
     except Exception as exc:
         log.warning("No se pudo responder /apk (%s)", type(exc).__name__)
-        await send_app_support_answer(update, context, card("⚠️ ᴀᴘᴋ ᴛᴇᴍᴘᴏʀᴀʟᴍᴇɴᴛᴇ ɴᴏ ᴅɪꜱᴘᴏɴɪʙʟᴇ", [
+        await send_app_support_answer(update, context, card("⚠️ apk temporalmente no disponible", [
             "No pude consultar la última versión publicada.",
             "Inténtalo de nuevo en unos minutos.",
         ]))
 
 
 def todus_registration_keyboard() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup([[btn("🏠 ʜᴏᴍᴇ", callback_data="home")]])
+    return InlineKeyboardMarkup([[btn("🏠 home", callback_data="home")]])
 
 
 async def require_todus_number(
@@ -5797,7 +6115,7 @@ async def require_todus_number(
     if not user or not message:
         return True
     if not TODUS_BOT_PHONE or not TODUS_BOT_PASSWORD:
-        await message.reply_text(card("⚠️ ᴛᴏᴅᴜꜱ ɴᴏ ᴇꜱᴛá ᴅɪꜱᴘᴏɴɪʙʟᴇ", [
+        await message.reply_text(card("⚠️ todus no está disponible", [
             "El modo ToDus no está configurado",
             "en este momento. Contacta al",
             "administrador e inténtalo más tarde.",
@@ -5806,14 +6124,14 @@ async def require_todus_number(
     if get_user_todus_number(user.id):
         return True
     await message.reply_text(
-        card("📱 ʀᴇɢɪꜱᴛʀᴀ ᴛᴜ ᴛᴏᴅᴜꜱ", [
+        card("📱 registra tu todus", [
             "Antes de descargar, indica",
             "el número cubano de tu cuenta ToDus.",
             "",
             "Pulsa el botón y envíalo",
             "en el siguiente mensaje.",
         ]),
-        reply_markup=InlineKeyboardMarkup([[btn("📱 ᴇɴᴠɪᴀʀ ɴúᴍᴇʀᴏ", callback_data="todus:register")]]),
+        reply_markup=InlineKeyboardMarkup([[btn("📱 enviar número", callback_data="todus:register")]]),
     )
     return False
 
@@ -5827,7 +6145,7 @@ async def id_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
             return
         username = f"@{user.username}" if user.username else "sin @usuario"
         await update.effective_message.reply_text(
-            card("👤 ᴛᴜ ᴜꜱᴜᴀʀɪᴏ ʏ ᴛᴜ ɪᴅ", [
+            card("👤 tu usuario y tu id", [
                 f"Usuario: {{mono:{username}}}",
                 f"ID de Telegram: {{mono:{user.id}}}",
             ]),
@@ -5843,7 +6161,7 @@ async def top_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         return
     await message.reply_text(
         public_leaderboard_text(),
-        reply_markup=InlineKeyboardMarkup([[btn("🏠 ɪɴɪᴄɪᴏ", callback_data="home")]]),
+        reply_markup=InlineKeyboardMarkup([[btn("🏠 inicio", callback_data="home")]]),
     )
 
 
@@ -6037,6 +6355,9 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             await query.message.reply_text(blocked_user_text())
         return
     register_user(user)
+    if query.data == "app:send_update" or str(query.data or "").startswith("premium:"):
+        await query.answer(sc("Esta opción ya no está disponible."), show_alert=True)
+        return
     retired_admin_action = (
         query.data == "admin:menu:ai"
         or query.data == "admin:send_apk"
@@ -6061,10 +6382,10 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             announcements = sync_api.app_announcements_for_admin()
             await query.answer()
             if not announcements:
-                await edit_query_message_text(query.message, card("🗑️ ᴀɴᴜɴᴄɪᴏꜱ ᴀᴘᴋ", ["No hay anuncios publicados para eliminar."]),
+                await edit_query_message_text(query.message, card("🗑️ anuncios apk", ["No hay anuncios publicados para eliminar."]),
                                               reply_markup=InlineKeyboardMarkup([[btn("Volver a Comunicación", callback_data="admin:menu:comms")]]))
             else:
-                await edit_query_message_text(query.message, card("🗑️ ᴇʟɪᴍɪɴᴀʀ ᴀɴᴜɴᴄɪᴏꜱ ᴀᴘᴋ", ["Selecciona el anuncio que quieres retirar de todas las APK."]),
+                await edit_query_message_text(query.message, card("🗑️ eliminar anuncios apk", ["Selecciona el anuncio que quieres retirar de todas las APK."]),
                                               reply_markup=apk_admin_delete_keyboard(announcements))
             return
         if not re.fullmatch(r"apk_[A-Za-z0-9_-]{8,40}", action):
@@ -6074,9 +6395,9 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         await query.answer(sc("Anuncio eliminado") if removed else sc("El anuncio ya no existe"), show_alert=not removed)
         announcements = sync_api.app_announcements_for_admin()
         if announcements:
-            await edit_query_message_text(query.message, card("🗑️ ᴇʟɪᴍɪɴᴀʀ ᴀɴᴜɴᴄɪᴏꜱ ᴀᴘᴋ", ["Selecciona otro anuncio para retirarlo de todas las APK."]), reply_markup=apk_admin_delete_keyboard(announcements))
+            await edit_query_message_text(query.message, card("🗑️ eliminar anuncios apk", ["Selecciona otro anuncio para retirarlo de todas las APK."]), reply_markup=apk_admin_delete_keyboard(announcements))
         else:
-            await edit_query_message_text(query.message, card("✅ ᴀɴᴜɴᴄɪᴏ ʀᴇᴛɪʀᴀᴅᴏ", ["Ya no quedan anuncios publicados en la aplicación."]), reply_markup=InlineKeyboardMarkup([[btn("Volver a Comunicación", callback_data="admin:menu:comms")]]))
+            await edit_query_message_text(query.message, card("✅ anuncio retirado", ["Ya no quedan anuncios publicados en la aplicación."]), reply_markup=InlineKeyboardMarkup([[btn("Volver a Comunicación", callback_data="admin:menu:comms")]]))
         return
     if query.data.startswith("admin:apk_announcement:") or query.data.startswith("admin:apk_survey:"):
         if not is_admin(user.id) or not update.effective_chat or update.effective_chat.type != "private":
@@ -6087,7 +6408,7 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         if action == "start":
             context.user_data["admin_state"] = {"step": "apk_title"}
             await query.answer()
-            await edit_query_message_text(query.message, card("📱 ᴀɴᴜɴᴄɪᴏ ᴀᴘᴋ", [
+            await edit_query_message_text(query.message, card("📱 anuncio apk", [
                 "Este anuncio aparecerá arriba en la aplicación Tod4S3 Sync.",
                 "", "Escribe el título (máximo 120 caracteres).",
             ]), reply_markup=apk_announcement_cancel_keyboard())
@@ -6095,7 +6416,7 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         if action == "cancel":
             context.user_data.pop("admin_state", None)
             await query.answer()
-            await edit_query_message_text(query.message, card("❌ ᴀɴᴜɴᴄɪᴏ ᴄᴀɴᴄᴇʟᴀᴅᴏ", ["No se publicó ningún anuncio APK."]),
+            await edit_query_message_text(query.message, card("❌ anuncio cancelado", ["No se publicó ningún anuncio APK."]),
                                           reply_markup=InlineKeyboardMarkup([[btn("Volver a Comunicación", callback_data="admin:menu:comms")]]))
             return
         if action in {"yes", "no"} and isinstance(state, dict) and state.get("step") == "apk_survey_choice":
@@ -6103,7 +6424,7 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             context.user_data["admin_state"] = state
             await query.answer()
             if action == "yes":
-                await edit_query_message_text(query.message, card("🗳️ ᴇɴᴄᴜᴇꜱᴛᴀ", ["Escribe la pregunta de la encuesta (máximo 300 caracteres)."]), reply_markup=apk_announcement_cancel_keyboard())
+                await edit_query_message_text(query.message, card("🗳️ encuesta", ["Escribe la pregunta de la encuesta (máximo 300 caracteres)."]), reply_markup=apk_announcement_cancel_keyboard())
             else:
                 await edit_query_message_text(query.message, apk_announcement_preview(state), parse_mode=None, reply_markup=apk_announcement_confirmation_keyboard())
             return
@@ -6119,7 +6440,7 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 return
             context.user_data.pop("admin_state", None)
             await query.answer(sc("Anuncio APK publicado"))
-            await edit_query_message_text(query.message, card("✅ ᴀɴᴜɴᴄɪᴏ ᴀᴘᴋ ᴘᴜʙʟɪᴄᴀᴅᴏ", [
+            await edit_query_message_text(query.message, card("✅ anuncio apk publicado", [
                 "Ya está disponible arriba en la aplicación.", f"ID: {created['id']}",
             ]), reply_markup=InlineKeyboardMarkup([[btn("Volver a Comunicación", callback_data="admin:menu:comms")]]))
             return
@@ -6137,7 +6458,7 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             await query.answer()
             await edit_query_message_text(
                 query.message,
-                card("❌ ᴅɪꜰᴜꜱɪóɴ ᴄᴀɴᴄᴇʟᴀᴅᴀ", ["No se envió ningún mensaje."]),
+                card("❌ difusión cancelada", ["No se envió ningún mensaje."]),
                 reply_markup=InlineKeyboardMarkup([[btn("Volver al panel", callback_data="admin:back")]]),
             )
             return
@@ -6150,7 +6471,7 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                                 f"Se enviará a usuarios registrados y al canal {GLOBAL_BROADCAST_CHANNEL}.")
             await edit_query_message_text(
                 query.message,
-                card("📢 ᴅɪꜰᴜꜱɪóɴ", [destination_text, "", "Escribe el texto (hasta 3500 caracteres).",
+                card("📢 difusión", [destination_text, "", "Escribe el texto (hasta 3500 caracteres).",
                                      "Después puedes adjuntar una foto o APK y añadir botones.",
                                      "No se enviará hasta que confirmes."]),
                 reply_markup=broadcast_cancel_keyboard(),
@@ -6166,7 +6487,7 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             await query.answer()
             await edit_query_message_text(
                 query.message,
-                card("🔘 ʙᴏᴛᴏɴᴇꜱ ᴅᴇ ᴅɪꜰᴜꜱɪóɴ", ["Puedes añadir hasta 3 botones con enlace."]),
+                card("🔘 botones de difusión", ["Puedes añadir hasta 3 botones con enlace."]),
                 reply_markup=broadcast_button_choice_keyboard(0),
             )
             return
@@ -6178,7 +6499,7 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             await query.answer()
             await edit_query_message_text(
                 query.message,
-                card("🔘 ᴛᴇxᴛᴏ ᴅᴇʟ ʙᴏᴛóɴ", [f"Escribe la etiqueta del botón {state['button_number']}/3 (máximo 64 caracteres)."]),
+                card("🔘 texto del botón", [f"Escribe la etiqueta del botón {state['button_number']}/3 (máximo 64 caracteres)."]),
                 reply_markup=broadcast_cancel_keyboard(),
             )
             return
@@ -6236,7 +6557,7 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                         f"Canal {GLOBAL_BROADCAST_CHANNEL}: {'publicado' if channel_sent else 'no publicado; revisa permisos del bot'}"])
             await edit_query_message_text(
                 query.message,
-                card("📢 ᴅɪꜰᴜꜱɪóɴ ᴛᴇʀᴍɪɴᴀᴅᴀ", summary),
+                card("📢 difusión terminada", summary),
                 reply_markup=InlineKeyboardMarkup([[btn("Volver al panel", callback_data="admin:back")]]),
             )
             return
@@ -6253,49 +6574,21 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             )
             await edit_query_message_text(
                 query.message,
-                card("📲 ᴀᴘᴋ ᴇɴᴠɪᴀᴅᴀ", [
+                card("📲 apk enviada", [
                     f"Versión: v{result['version_name']} ({result['version_code']})",
                     f"Archivo: {result['filename']}",
                     f"Tamaño: {_size_label(result['size'], 0)}",
                     f"Destino ToDus: {result['target_number']}",
                     "La aplicación la verá en Entregas al actualizar esa sección.",
                 ]),
-                reply_markup=InlineKeyboardMarkup([[btn("⬅️ ᴠᴏʟᴠᴇʀ ᴀʟ ᴘᴀɴᴇʟ", callback_data="admin:back")]]),
+                reply_markup=InlineKeyboardMarkup([[btn("⬅️ volver al panel", callback_data="admin:back")]]),
             )
         except Exception as exc:
             log.warning("No se pudo enviar la APK desde el panel (%s)", type(exc).__name__)
             await edit_query_message_text(
                 query.message,
-                card("⚠️ ɴᴏ ꜱᴇ ᴇɴᴠɪó ʟᴀ ᴀᴘᴋ", [str(exc)[:240]]),
-                reply_markup=InlineKeyboardMarkup([[btn("⬅️ ᴠᴏʟᴠᴇʀ ᴀʟ ᴘᴀɴᴇʟ", callback_data="admin:back")]]),
-            )
-        return
-    if query.data == "app:send_update":
-        await query.answer(sc("Preparando la APK…"))
-        try:
-            result = await send_latest_app_release_to_configured_todus(
-                user.id, context.application,
-            )
-            await edit_query_message_text(
-                query.message,
-                card("📲 ᴀᴘᴋ ᴇɴᴠɪᴀᴅᴀ ᴀ ᴛᴜ ᴛᴏᴅᴜꜱ", [
-                    f"Versión: v{result['version_name']} ({result['version_code']})",
-                    f"Archivo: {result['filename']}",
-                    f"Tamaño: {_size_label(result['size'], 0)}",
-                    "Abre Tod4S3 Sync y actualiza Entregas para verla.",
-                ]),
-                reply_markup=main_keyboard(user.id),
-            )
-        except Exception as exc:
-            log.warning("No se pudo enviar la APK al usuario %s (%s)", user.id, type(exc).__name__)
-            configured = get_user_todus_number(user.id)
-            markup = (InlineKeyboardMarkup([[btn("📱 ᴄᴏɴꜰɪɢᴜʀᴀʀ ᴛᴏᴅᴜꜱ", callback_data="todus:register")],
-                                             [btn("🏠 ɪɴɪᴄɪᴏ", callback_data="home")]])
-                      if not configured else main_keyboard(user.id))
-            await edit_query_message_text(
-                query.message,
-                card("⚠️ ɴᴏ ꜱᴇ ᴇɴᴠɪó ʟᴀ ᴀᴘᴋ", [str(exc)[:240]]),
-                reply_markup=markup,
+                card("⚠️ no se envió la apk", [str(exc)[:240]]),
+                reply_markup=InlineKeyboardMarkup([[btn("⬅️ volver al panel", callback_data="admin:back")]]),
             )
         return
     if query.data == "app:pair":
@@ -6305,111 +6598,12 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         if query.message and hasattr(query.message, "reply_text"):
             await query.message.reply_text(app_pairing_message(user.id))
         return
-    if query.data == "premium:tools":
-        if not (is_owner(user.id) or get_user_plan(user.id) == "premium"):
-            await query.answer(sc("Estas herramientas son exclusivas de Premium."), show_alert=True)
-            return
-        await query.answer()
-        await edit_query_message_text(
-            query.message,
-            card("🛠️ ʜᴇʀʀᴀᴍɪᴇɴᴛᴀꜱ ᴘʀᴇᴍɪᴜᴍ", [
-                "Elige una herramienta y",
-                "envía el archivo indicado.",
-                "",
-                "También puedes usar hasta 3",
-                "descargas en paralelo.",
-            ]),
-            reply_markup=premium_tools_keyboard(),
-        )
-        return
-    if query.data in {
-        "premium:tool:subtitles",
-        "premium:tool:cut",
-        "premium:tool:join",
-        "premium:tool:images",
-    }:
-        if not (is_owner(user.id) or get_user_plan(user.id) == "premium"):
-            await query.answer(sc("Esta herramienta es exclusiva de Premium."), show_alert=True)
-            return
-        tool = query.data.rsplit(":", 1)[-1]
-        context.user_data.pop("premium_tool_files", None)
-        context.user_data["premium_tool_mode"] = tool
-        await query.answer()
-        prompts = {
-            "subtitles": ["Envía un video con subtítulos embebidos.", "Te devolveré la pista en formato SRT."],
-            "cut": ["Escribe primero el rango, por ejemplo:", "00:01:30-00:03:45"],
-            "join": ["Envía dos o más videos.", "Después pulsa «Terminar unión» para unirlos."],
-            "images": ["Envía hasta 20 imágenes.", "Después pulsa «Terminar lote» para convertirlas a JPG."],
-        }
-        keyboard = premium_tools_keyboard() if tool in {"cut", "subtitles"} else InlineKeyboardMarkup([
-            [btn("✅ TERMINAR", callback_data=f"premium:tool:finish:{tool}")],
-            [btn("❌ CANCELAR", callback_data="premium:tool:cancel")],
-        ])
-        await edit_query_message_text(query.message, card("🛠️ ᴘʀᴇᴍɪᴜᴍ", prompts.get(tool, ["Envía un archivo."])), reply_markup=keyboard)
-        return
-    if query.data == "premium:tool:cancel":
-        context.user_data.pop("premium_tool_mode", None)
-        context.user_data.pop("premium_tool_files", None)
-        await query.answer()
-        await edit_query_message_text(query.message, card("🛠️ ʜᴇʀʀᴀᴍɪᴇɴᴛᴀꜱ", ["Operación cancelada."]), reply_markup=main_keyboard(user.id))
-        return
-    if query.data.startswith("premium:tool:finish:"):
-        tool = query.data.rsplit(":", 1)[-1]
-        files = context.user_data.get("premium_tool_files") or []
-        if len(files) < 1 or (tool == "join" and len(files) < 2):
-            await query.answer(sc("Aún no hay suficientes archivos."), show_alert=True)
-            return
-        await query.answer(sc("Procesando…"))
-        await edit_query_message_text(query.message, card("⏳ ᴘʀᴏᴄᴇꜱᴀɴᴅᴏ", ["Estoy preparando tus archivos Premium.", "Espera un momento."]), reply_markup=home_keyboard())
-        directory = Path(context.user_data.get("premium_tool_directory", tempfile.mkdtemp(prefix="premium-tool-")))
-        try:
-            paths = [Path(item["path"]) for item in files]
-            names = [str(item.get("name", path.name)) for item, path in zip(files, paths)]
-            if tool == "join":
-                output, name = await asyncio.to_thread(join_videos, paths, names, directory)
-                await _send_premium_tool_file(context.bot, user.id, output, name)
-                result_text = "✅ Videos unidos correctamente."
-            else:
-                outputs = await asyncio.to_thread(convert_images_batch, paths, names, directory / "converted")
-                for output, name in outputs:
-                    await _send_premium_tool_file(context.bot, user.id, output, name)
-                result_text = f"✅ Convertidas {len(outputs)} imágenes a JPG."
-            await context.bot.send_message(chat_id=user.id, text=sc(result_text), reply_markup=main_keyboard(user.id))
-        except Exception as exc:
-            await context.bot.send_message(chat_id=user.id, text=sc(f"❌ No se pudo completar la herramienta: {exc}"), reply_markup=main_keyboard(user.id))
-        finally:
-            cleanup_tool_directory(directory)
-            context.user_data.pop("premium_tool_mode", None)
-            context.user_data.pop("premium_tool_files", None)
-            context.user_data.pop("premium_tool_directory", None)
-        return
-    if query.data == "premium:compressor":
-        if not (is_owner(user.id) or get_user_plan(user.id) == "premium"):
-            await query.answer(sc("Esta herramienta es exclusiva de Premium."), show_alert=True)
-            return
-        context.user_data["premium_compress_mode"] = True
-        await query.answer()
-        await edit_query_message_text(
-            query.message,
-            card("🗜️ ᴄᴏᴍᴘʀᴇꜱᴏʀ ᴘʀᴇᴍɪᴜᴍ", [
-                "Envía o reenvía ahora un",
-                "archivo, video, audio o foto.",
-                "También puedes enviar un enlace",
-                "de YouTube u otra plataforma.",
-                "",
-                "Intentaré reducirlo hasta un 90%",
-                "cuando el formato lo permita y",
-                "te lo devolveré en este mismo chat.",
-            ]),
-            reply_markup=home_keyboard(),
-        )
-        return
     if query.data == "todus:register":
         context.user_data["awaiting_todus_number"] = True
         await query.answer()
         await edit_query_message_text(
             query.message,
-            card("📱 ᴇɴᴠíᴀ ᴛᴜ ɴúᴍᴇʀᴏ ᴛᴏᴅᴜꜱ", [
+            card("📱 envía tu número todus", [
                 "Escribe ahora tu número cubano",
                 "asociado a ToDus.",
                 "",
@@ -6433,6 +6627,120 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             main_keyboard(user.id),
             referral_notice,
         )
+        return
+    if query.data == "store:open" or query.data.startswith("store:page:"):
+        page = 0
+        if query.data.startswith("store:page:"):
+            try:
+                page = max(0, int(query.data.rsplit(":", 1)[-1]))
+            except ValueError:
+                page = 0
+        await query.answer()
+        await edit_query_message_text(query.message, store_text(page),
+                                      reply_markup=store_keyboard(user.id, page))
+        return
+    if query.data.startswith("store:item:"):
+        item = store_get_item(query.data.split(":", 2)[2])
+        if not item:
+            await query.answer(sc("Este producto ya no está disponible."), show_alert=True)
+            return
+        await query.answer()
+        await edit_query_message_text(query.message, store_item_text(item, user.id),
+                                      reply_markup=store_item_keyboard(item))
+        return
+    if query.data.startswith("store:cash:"):
+        item_id = query.data.split(":", 2)[2]
+        active = store_open_order_for_user(user.id)
+        if active:
+            await query.answer(sc("Ya tienes un pedido sin terminar. Revisa el mensaje del bot."), show_alert=True)
+            return
+        order = store_create_cash_order(
+            user.id, item_id,
+            getattr(user, "full_name", "") or getattr(user, "first_name", "Usuario"),
+            getattr(user, "username", None),
+        )
+        if not order:
+            await query.answer(sc("Este producto no se puede comprar en CUP."), show_alert=True)
+            return
+        await query.answer()
+        await edit_query_message_text(
+            query.message,
+            card("💳 pedido en CUP", [
+                f"Producto: {order['item']['title']}",
+                f"Importe: {order['amount_cup']} CUP",
+                "Elige Transfermóvil o saldo móvil.",
+                "Después envía el comprobante en este chat.",
+            ]),
+            reply_markup=store_payment_method_keyboard(order["id"]),
+        )
+        return
+    if query.data.startswith("store:method:"):
+        parts = query.data.split(":", 3)
+        if len(parts) != 4:
+            await query.answer(sc("Pedido no válido."), show_alert=True)
+            return
+        method_key, order_id = parts[2], parts[3]
+        method = {"transfer": "Transfermóvil", "saldo": "Saldo móvil"}.get(method_key)
+        order = store_order(order_id)
+        if not method or not order or int(order.get("user_id", 0) or 0) != user.id or order.get("status") != "awaiting_method":
+            await query.answer(sc("Pedido vencido o no válido."), show_alert=True)
+            return
+        order = store_update_order(order_id, method=method, status="awaiting_receipt")
+        await query.answer()
+        await edit_query_message_text(
+            query.message,
+            card("🧾 envía el comprobante", [
+                f"Pedido: {order_id}",
+                f"Producto: {order['item']['title']}",
+                f"Pago: {method} · {order['amount_cup']} CUP",
+                "Solicita los datos de pago a @Niku_Blade.",
+                "Luego envía aquí una foto o documento del comprobante.",
+                "Un administrador verificará el pago y entregará la compra.",
+            ]),
+            reply_markup=InlineKeyboardMarkup([[btn("❌ cancelar pedido", callback_data=f"store:cancel:{order_id}")]]),
+        )
+        await notify_store_admins(context.bot, order)
+        return
+    if query.data.startswith("store:cancel:"):
+        order_id = query.data.rsplit(":", 1)[-1]
+        order = store_order(order_id)
+        if (not order or int(order.get("user_id", 0) or 0) != user.id
+                or order.get("status") not in {"awaiting_method", "awaiting_receipt"}):
+            await query.answer(sc("No se puede cancelar este pedido."), show_alert=True)
+            return
+        store_update_order(order_id, status="cancelled")
+        await query.answer(sc("Pedido cancelado"))
+        await edit_query_message_text(query.message, store_text(), reply_markup=store_keyboard(user.id))
+        return
+    if query.data.startswith("store:redeem:"):
+        item_id = query.data.split(":", 2)[2]
+        if store_open_order_for_user(user.id):
+            await query.answer(sc("Termina o cancela primero tu pedido pendiente."), show_alert=True)
+            return
+        ok, reason, order, new_balance = store_redeem_with_balance(
+            user.id, item_id,
+            getattr(user, "full_name", "") or getattr(user, "first_name", "Usuario"),
+            getattr(user, "username", None),
+        )
+        if not ok:
+            notice = {
+                "insufficient": "No tienes saldo suficiente.",
+                "unavailable": "El canje por saldo no está habilitado para este producto.",
+                "missing": "Este producto ya no está disponible.",
+            }.get(reason, "No se pudo completar el canje.")
+            await query.answer(sc(notice), show_alert=True)
+            return
+        await query.answer(sc("Canje confirmado"))
+        await edit_query_message_text(query.message, card("🎁 canje confirmado", [
+            f"Producto: {order['item']['title']}",
+            f"Descontado: {order['amount_referral']}$ de saldo",
+            f"Saldo restante: {new_balance}$",
+            "Preparando la entrega…",
+        ]), reply_markup=InlineKeyboardMarkup([[btn("🛍️ tienda", callback_data="store:open")]]))
+        success, message = await deliver_store_order(context.bot, order)
+        if success:
+            schedule_data_backup(context.application, "canje en tienda")
+        await context.bot.send_message(chat_id=user.id, text=sc(message))
         return
     # El saldo/planes debe abrirse directamente desde la botonera principal;
     # no debe quedar bloqueado por una comprobación de membresía que falle.
@@ -6474,7 +6782,7 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         schedule_data_backup(context.application, "paquete de datos comprado")
         package = DATA_PACKAGES[package_key]
         await edit_query_message_text(query.message,
-            card("✅ ᴄᴏᴍᴘʀᴀ ᴄᴏᴍᴘʟᴇᴛᴀ", [
+            card("✅ compra completa", [
                 f"Paquete: {package['name']}",
                 f"Descontado: {package['price']}$",
                 f"Saldo actual: {new_balance}$",
@@ -6497,13 +6805,13 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     if query.data == "top:users":
         await edit_query_message_text(query.message,
             public_leaderboard_text(),
-            reply_markup=InlineKeyboardMarkup([[btn("🏠 ɪɴɪᴄɪᴏ", callback_data="home")]]),
+            reply_markup=InlineKeyboardMarkup([[btn("🏠 inicio", callback_data="home")]]),
         )
         return
 
     if query.data == "all_menu":
         await edit_query_message_text(query.message,
-            card("📄 ᴍᴇɴᴜ́ ᴄᴏᴍᴘʟᴇᴛᴏ", [
+            card("📄 menú completo", [
                 "Elige una función del bot:",
                 "subir archivos, revisar tu cuota,",
                 "consultar referidos o ver ayuda.",
@@ -6514,7 +6822,7 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
 
     if query.data == "action_menu":
         await edit_query_message_text(query.message,
-            card("⚙️ ᴀᴄᴄɪᴏɴᴇꜱ", [
+            card("⚙️ acciones", [
                 "Gestiona tus transferencias,",
                 "consulta tu saldo y revisa los datos.",
             ]),
@@ -6555,6 +6863,150 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             await query.answer(sc("Sin acceso"), show_alert=True)
             return
 
+        if query.data == "admin:store":
+            context.user_data.pop("admin_state", None)
+            await query.answer()
+            await edit_query_message_text(
+                query.message,
+                card("🛍️ gestión de tienda", [
+                    "Publica archivos con precio en CUP",
+                    "y saldo de referidos al mismo tiempo.",
+                    "Configura el canje de Premium y revisa pedidos.",
+                    "Los pagos en CUP requieren comprobante.",
+                ]),
+                reply_markup=store_admin_keyboard(),
+            )
+            return
+
+        if query.data == "admin:store:add":
+            context.user_data["admin_state"] = {"step": "store_file"}
+            await query.answer()
+            await edit_query_message_text(
+                query.message,
+                card("📤 publicar archivo", [
+                    "Envía el archivo como documento.",
+                    "Después indicarás nombre, precio CUP",
+                    "y precio en saldo de referidos.",
+                    "Límite de envío: 50 MiB.",
+                ]),
+                reply_markup=InlineKeyboardMarkup([[btn("❌ cancelar", callback_data="admin:store")]]),
+            )
+            return
+
+        if query.data == "admin:store:premium":
+            store_data = _store_read()
+            referral_prices = store_data.get("premium_referral_prices", {})
+            lines = ["El precio CUP de las ofertas es fijo.", "Configura también un precio en saldo.", "0 desactiva el canje.", ""]
+            for days, offer in STORE_PREMIUM_OFFERS.items():
+                referral = int(referral_prices.get(str(days), 0) or 0)
+                lines.append(f"{days} días · {offer['price_cup']} CUP · {referral}$ de saldo")
+            keyboard = InlineKeyboardMarkup([
+                [btn(f"✏️ {days} días", callback_data=f"admin:store:premium_days:{days}")]
+                for days in STORE_PREMIUM_OFFERS
+            ] + [[btn("⬅️ gestión de tienda", callback_data="admin:store")]])
+            await query.answer()
+            await edit_query_message_text(query.message, card("👑 precios Premium", lines), reply_markup=keyboard)
+            return
+
+        if query.data.startswith("admin:store:premium_days:"):
+            try:
+                days = int(query.data.rsplit(":", 1)[-1])
+            except ValueError:
+                days = 0
+            if days not in STORE_PREMIUM_OFFERS:
+                await query.answer(sc("Oferta no válida."), show_alert=True)
+                return
+            context.user_data["admin_state"] = {"step": "store_premium_referral_price", "days": days}
+            await query.answer()
+            await edit_query_message_text(
+                query.message,
+                card("💰 precio de canje", [
+                    f"Premium · {days} días · {STORE_PREMIUM_OFFERS[days]['price_cup']} CUP",
+                    "Escribe el precio entero en saldo de referidos.",
+                    "Escribe 0 para desactivar el canje.",
+                ]),
+                reply_markup=InlineKeyboardMarkup([[btn("❌ cancelar", callback_data="admin:store:premium")]]),
+            )
+            return
+
+        if query.data == "admin:store:products":
+            products = [item for item in store_catalog() if item.get("kind") == "file"]
+            await query.answer()
+            await edit_query_message_text(
+                query.message,
+                card("🗃️ archivos publicados", [
+                    f"Archivos activos: {len(products)}",
+                    "Pulsa un botón para retirar un archivo del catálogo.",
+                    "Los pedidos anteriores conservarán su registro.",
+                ]),
+                reply_markup=store_admin_products_keyboard(),
+            )
+            return
+
+        if query.data.startswith("admin:store:archive:"):
+            product_id = query.data.rsplit(":", 1)[-1]
+            removed = store_archive_product(product_id)
+            if removed:
+                schedule_data_backup(context.application, "producto de tienda retirado")
+            await query.answer(sc("Producto retirado") if removed else sc("Producto no disponible"), show_alert=not removed)
+            await edit_query_message_text(
+                query.message,
+                card("🗃️ archivos publicados", ["Catálogo actualizado."]),
+                reply_markup=store_admin_products_keyboard(),
+            )
+            return
+
+        if query.data == "admin:store:orders":
+            await query.answer()
+            await edit_query_message_text(
+                query.message, store_admin_orders_text(),
+                reply_markup=InlineKeyboardMarkup([[btn("⬅️ gestión de tienda", callback_data="admin:store")]]),
+            )
+            return
+
+        if query.data.startswith("admin:store:approve:"):
+            order_id = query.data.rsplit(":", 1)[-1]
+            order = store_order(order_id)
+            if not order or order.get("status") not in {"receipt_received", "delivery_failed"}:
+                await query.answer(sc("El pedido no está pendiente de verificación."), show_alert=True)
+                return
+            await query.answer(sc("Verificando y entregando…"))
+            success, detail = await deliver_store_order(context.bot, order, actor_id=user.id)
+            if success:
+                schedule_data_backup(context.application, "pedido de tienda entregado")
+            await edit_query_message_text(
+                query.message,
+                card("✅ pedido entregado" if success else "⚠️ entrega pendiente", [detail, f"Pedido: {order_id}"]),
+                reply_markup=InlineKeyboardMarkup([[btn("⬅️ gestión de tienda", callback_data="admin:store")]]),
+            )
+            return
+
+        if query.data.startswith("admin:store:reject:"):
+            order_id = query.data.rsplit(":", 1)[-1]
+            order = store_order(order_id)
+            if not order or order.get("status") != "receipt_received":
+                await query.answer(sc("El pedido no está pendiente de revisión."), show_alert=True)
+                return
+            rejected = store_update_order(order_id, status="rejected", rejected_by=user.id)
+            await query.answer(sc("Pedido rechazado"))
+            try:
+                await context.bot.send_message(
+                    chat_id=int(order["user_id"]),
+                    text=card("❌ pago no validado", [
+                        f"No se pudo validar el comprobante del pedido {order_id}.",
+                        "Contacta al administrador si necesitas ayuda.",
+                    ]),
+                )
+            except Exception:
+                pass
+            if rejected:
+                await notify_store_admins(context.bot, rejected)
+            await edit_query_message_text(
+                query.message, card("❌ pedido rechazado", [f"Pedido: {order_id}"]),
+                reply_markup=InlineKeyboardMarkup([[btn("⬅️ gestión de tienda", callback_data="admin:store")]]),
+            )
+            return
+
         if query.data == "admin:open":
             await edit_query_message_text(query.message, admin_panel_text(), reply_markup=admin_keyboard(user.id))
             return
@@ -6569,7 +7021,7 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             await edit_query_message_text(
                 query.message,
                 admin_sales_text(user.id),
-                reply_markup=InlineKeyboardMarkup([[btn("⬅️ ᴘᴀɴᴇʟ ᴀᴅᴍɪɴ", callback_data="admin:back")]]),
+                reply_markup=InlineKeyboardMarkup([[btn("⬅️ panel admin", callback_data="admin:back")]]),
             )
             return
 
@@ -6581,12 +7033,12 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             await query.answer()
             await edit_query_message_text(
                 query.message,
-                card("👑 ɢᴇꜱᴛɪóɴ ᴅᴇ ᴀᴅᴍɪɴ", [
+                card("👑 gestión de admin", [
                     "Envía ahora el ID numérico",
                     "del usuario al que quieres",
                     "dar o quitar permisos.",
                 ]),
-                reply_markup=InlineKeyboardMarkup([[btn("⬅️ ᴘᴀɴᴇʟ ᴀᴅᴍɪɴ", callback_data="admin:back")]]),
+                reply_markup=InlineKeyboardMarkup([[btn("⬅️ panel admin", callback_data="admin:back")]]),
             )
             return
 
@@ -6614,8 +7066,8 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             await query.answer(sc("Permisos actualizados"))
             await edit_query_message_text(
                 query.message,
-                card("👑 ᴘᴇʀᴍɪꜱᴏꜱ ᴀᴄᴛᴜᴀʟɪᴢᴀᴅᴏꜱ", [detail]),
-                reply_markup=InlineKeyboardMarkup([[btn("⬅️ ᴘᴀɴᴇʟ ᴀᴅᴍɪɴ", callback_data="admin:back")]]),
+                card("👑 permisos actualizados", [detail]),
+                reply_markup=InlineKeyboardMarkup([[btn("⬅️ panel admin", callback_data="admin:back")]]),
             )
             return
 
@@ -6623,7 +7075,7 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             context.user_data["admin_state"] = {"step": "admin_app_user_lookup"}
             await edit_query_message_text(
                 query.message,
-                card("🔎 ʙᴜꜱᴄᴀʀ ᴜꜱᴜᴀʀɪᴏ ᴅᴇ ʟᴀ ᴀᴘᴋ", [
+                card("🔎 buscar usuario de la apk", [
                     "Envía el ID numérico de Telegram.",
                     "Mostraré el estado y la huella del móvil,",
                     "con acciones exclusivas para la APK.",
@@ -6673,7 +7125,7 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 return
             if action == "k":
                 await query.answer(sc("El bloqueo se mantiene"))
-                kept_text = card("⛔ ʙʟᴏǫᴜᴇᴏ ᴍᴀɴᴛᴇɴɪᴅᴏ", [
+                kept_text = card("⛔ bloqueo mantenido", [
                     "El dispositivo permanece bloqueado.",
                     f"Bloqueo: {{mono:{ban_id}}}",
                 ])
@@ -6773,14 +7225,14 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             if isinstance(pending_admin_state, dict) and str(pending_admin_state.get("step", "")).startswith("ai_"):
                 context.user_data.pop("admin_state", None)
             section_titles = {
-                "users": ("👥 ɢᴇꜱᴛɪóɴ ᴅᴇ ᴜꜱᴜᴀʀɪᴏꜱ", "Planes, saldo, usuarios y consultas."),
-                "history": ("🗂️ ʜɪꜱᴛᴏʀɪᴀʟ ʏ ᴛᴏᴅᴜꜱ", "Historial de usuarios y limpieza de mensajes ToDus."),
-                "reports": ("📊 ᴇꜱᴛᴀᴅíꜱᴛɪᴄᴀꜱ ʏ ʀᴇᴘᴏʀᴛᴇꜱ", "Uso, ranking y auditoría de planes."),
-                "moderation": ("🛡️ ᴍᴏᴅᴇʀᴀᴄɪóɴ", "Bloqueo y desbloqueo de usuarios."),
-                "comms": ("📢 ᴄᴏᴍᴜɴɪᴄᴀᴄɪóɴ ʏ ᴀʏᴜᴅᴀ", "Difusión y tutorial de administración."),
-                "ai": ("🤖 ɢᴇꜱᴛɪóɴ ᴀɪᴛᴏᴅ4s3", "Cuentas de la APK independiente y dispositivos vinculados."),
+                "users": ("👥 gestión de usuarios", "Planes, saldo, usuarios y consultas."),
+                "history": ("🗂️ historial y todus", "Historial de usuarios y limpieza de mensajes ToDus."),
+                "reports": ("📊 estadísticas y reportes", "Uso, ranking y auditoría de planes."),
+                "moderation": ("🛡️ moderación", "Bloqueo y desbloqueo de usuarios."),
+                "comms": ("📢 comunicación y ayuda", "Difusión y tutorial de administración."),
+                "ai": ("🤖 gestión aitod4s3", "Cuentas de la APK independiente y dispositivos vinculados."),
             }
-            title, subtitle = section_titles.get(section, ("⚙️ ᴘᴀɴᴇʟ ᴅᴇ ᴀᴅᴍɪɴ", "Selecciona una función."))
+            title, subtitle = section_titles.get(section, ("⚙️ panel de admin", "Selecciona una función."))
             await edit_query_message_text(query.message, card(title, [subtitle, "", "Selecciona una acción:"]), reply_markup=admin_section_keyboard(section))
             return
 
@@ -6849,20 +7301,20 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         if query.data == "admin:balance":
             context.user_data["admin_state"] = {"step": "awaiting_balance_user_id"}
             await edit_query_message_text(query.message,
-                card("💰 ᴅᴀʀ ꜱᴀʟᴅᴏ", [
+                card("💰 dar saldo", [
                     "Envía el ID numérico",
                     "del usuario destinatario.",
                     "",
                     "Después indicarás el monto",
                     "y confirmarás la operación.",
                 ]),
-                reply_markup=InlineKeyboardMarkup([[btn("⬅️ ᴘᴀɴᴇʟ ᴀᴅᴍɪɴ", callback_data="admin:back")]]),
+                reply_markup=InlineKeyboardMarkup([[btn("⬅️ panel admin", callback_data="admin:back")]]),
             )
             return
 
         if query.data == "admin:premium_menu":
             await edit_query_message_text(query.message,
-                card("🧾 ᴘʟᴀɴᴇꜱ ᴅᴇ ᴄᴏᴍᴘʀᴀᴅᴏʀᴇꜱ", [
+                card("🧾 planes de compradores", [
                     "Revisa primero la captura",
                     "del pago por Transfermóvil",
                     "o saldo móvil.",
@@ -6890,7 +7342,7 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             try:
                 await context.bot.send_message(
                     chat_id=target_id,
-                    text=card("🎁 ꜱᴀʟᴅᴏ ʀᴇᴄɪʙɪᴅᴏ", [
+                    text=card("🎁 saldo recibido", [
                         f"Has recibido {amount}$ de saldo.",
                         f"💰 Saldo actual: {new_balance}$",
                     ]),
@@ -6898,19 +7350,19 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             except Exception:
                 log.info("No se pudo avisar del saldo al usuario %s", target_id)
             await edit_query_message_text(query.message,
-                card("✅ ꜱᴀʟᴅᴏ ᴏᴛᴏʀɢᴀᴅᴏ", [
+                card("✅ saldo otorgado", [
                     f"ID: {{mono:{target_id}}}",
                     f"Acreditado: {amount}$",
                     f"Saldo actual: {new_balance}$",
                 ]),
-                reply_markup=InlineKeyboardMarkup([[btn("⬅️ ᴘᴀɴᴇʟ ᴀᴅᴍɪɴ", callback_data="admin:back")]]),
+                reply_markup=InlineKeyboardMarkup([[btn("⬅️ panel admin", callback_data="admin:back")]]),
             )
             return
 
         if query.data == "admin:tutorial":
             await edit_query_message_text(query.message,
                 admin_tutorial_text(),
-                reply_markup=InlineKeyboardMarkup([[btn("⬅️ ᴘᴀɴᴇʟ ᴀᴅᴍɪɴ", callback_data="admin:back")]]),
+                reply_markup=InlineKeyboardMarkup([[btn("⬅️ panel admin", callback_data="admin:back")]]),
             )
             return
 
@@ -6940,17 +7392,17 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             for pk, count in sorted(by_plan.items()):
                 pi = get_plan_info(pk)
                 lines.append(f"{pi['badge']} {pi['display']}: {count}")
-            box = card("📊 ᴇꜱᴛᴀᴅíꜱᴛɪᴄᴀꜱ", lines)
+            box = card("📊 estadísticas", lines)
             await edit_query_message_text(query.message,
                 f"{box}\n\n{BOT_FOOTER}",
-                reply_markup=InlineKeyboardMarkup([[btn("⬅️ ᴘᴀɴᴇʟ ᴀᴅᴍɪɴ", callback_data="admin:back")]]),
+                reply_markup=InlineKeyboardMarkup([[btn("⬅️ panel admin", callback_data="admin:back")]]),
             )
             return
 
         if query.data == "admin:top":
             await edit_query_message_text(query.message,
                 admin_leaderboard_text(),
-                reply_markup=InlineKeyboardMarkup([[btn("⬅️ ᴘᴀɴᴇʟ ᴀᴅᴍɪɴ", callback_data="admin:back")]]),
+                reply_markup=InlineKeyboardMarkup([[btn("⬅️ panel admin", callback_data="admin:back")]]),
             )
             return
 
@@ -6960,7 +7412,7 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             except (TypeError, ValueError):
                 await edit_query_message_text(
                     query.message,
-                    card("⚠️ ᴘáɢɪɴᴀ ɪɴᴠáʟɪᴅᴀ", ["No se pudo abrir esa página de usuarios."]),
+                    card("⚠️ página inválida", ["No se pudo abrir esa página de usuarios."]),
                     reply_markup=admin_registered_users_keyboard(0),
                 )
                 return
@@ -6981,20 +7433,20 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         if query.data == "admin:user_history":
             context.user_data["admin_state"] = {"step": "admin_history_user"}
             await edit_query_message_text(query.message,
-                card("🗂️ ʜɪꜱᴛᴏʀɪᴀʟ ᴅᴇ ᴜꜱᴜᴀʀɪᴏ", ["Envía el ID numérico", "del usuario que quieres gestionar."]),
-                reply_markup=InlineKeyboardMarkup([[btn("⬅️ ᴘᴀɴᴇʟ ᴀᴅᴍɪɴ", callback_data="admin:back")]]),
+                card("🗂️ historial de usuario", ["Envía el ID numérico", "del usuario que quieres gestionar."]),
+                reply_markup=InlineKeyboardMarkup([[btn("⬅️ panel admin", callback_data="admin:back")]]),
             )
             return
 
         if query.data == "admin:cloud_user":
             context.user_data["admin_state"] = {"step": "admin_cloud_user"}
             await edit_query_message_text(query.message,
-                card("🗑️ ʙᴏʀʀᴀʀ ᴀʀᴄʜɪᴠᴏ", [
+                card("🗑️ borrar archivo", [
                     "Envía el ID numérico del usuario.",
                     "Después podrás elegir el archivo",
                     "y borrarlo de ToDusS3.",
                 ]),
-                reply_markup=InlineKeyboardMarkup([[btn("⬅️ ᴘᴀɴᴇʟ ᴀᴅᴍɪɴ", callback_data="admin:back")]]),
+                reply_markup=InlineKeyboardMarkup([[btn("⬅️ panel admin", callback_data="admin:back")]]),
             )
             return
 
@@ -7003,7 +7455,7 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             entries = data.get("messages", []) if isinstance(data, dict) else []
             total = len(entries) if isinstance(entries, list) else 0
             await edit_query_message_text(query.message,
-                card("⚠️ ʟɪᴍᴘɪᴀʀ ᴛᴏᴅᴜꜱ", [
+                card("⚠️ limpiar todus", [
                     f"Mensajes registrados: {total}",
                     "Solo se eliminarán archivos y mensajes",
                     "enviados por la cuenta del bot.",
@@ -7012,8 +7464,8 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                     "La limpieza automática se ejecuta cada hora.",
                 ]),
                 reply_markup=InlineKeyboardMarkup([
-                    [btn("✅ ʙᴏʀʀᴀʀ ᴀʜᴏʀᴀ", callback_data="admin:todus_cleanup_yes")],
-                    [btn("❌ ᴄᴀɴᴄᴇʟᴀʀ", callback_data="admin:back")],
+                    [btn("✅ borrar ahora", callback_data="admin:todus_cleanup_yes")],
+                    [btn("❌ cancelar", callback_data="admin:back")],
                 ]),
             )
             return
@@ -7022,24 +7474,24 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             if not (TODUS_BOT_PHONE and TODUS_BOT_PASSWORD):
                 await edit_query_message_text(
                     query.message,
-                    card("⚠️ ᴛᴏᴅᴜꜱ ɴᴏ ᴇꜱᴛá ᴀᴄᴛɪᴠᴏ", [
+                    card("⚠️ todus no está activo", [
                         "La entrega actual no usa ToDus.",
                         "No se ejecutó ninguna limpieza.",
                     ]),
-                    reply_markup=InlineKeyboardMarkup([[btn("⬅️ ᴘᴀɴᴇʟ ᴀᴅᴍɪɴ", callback_data="admin:back")]]),
+                    reply_markup=InlineKeyboardMarkup([[btn("⬅️ panel admin", callback_data="admin:back")]]),
                 )
                 return
             total, deleted, failed = await asyncio.to_thread(cleanup_todus_sent_messages)
             if deleted:
                 schedule_data_backup(context.application, "limpieza manual de mensajes ToDus")
             await edit_query_message_text(query.message,
-                card("✅ ʟɪᴍᴘɪᴇᴢᴀ ᴛᴏᴅᴜꜱ", [
+                card("✅ limpieza todus", [
                     f"Registrados: {total}",
                     f"Eliminados: {deleted}",
                     f"Fallos: {failed}",
                     "Los fallos se conservaron para reintentar." if failed else "",
                 ]),
-                reply_markup=InlineKeyboardMarkup([[btn("⬅️ ᴘᴀɴᴇʟ ᴀᴅᴍɪɴ", callback_data="admin:back")]]),
+                reply_markup=InlineKeyboardMarkup([[btn("⬅️ panel admin", callback_data="admin:back")]]),
             )
             return
 
@@ -7052,15 +7504,15 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 if isinstance(entry, dict) and isinstance(entry.get("urls"), list)
             )
             await edit_query_message_text(query.message,
-                card("⚠️ ʙᴏʀʀᴀʀ ᴛᴏᴅᴏ ᴇʟ ᴀʀᴄʜɪᴠᴏ", [
+                card("⚠️ borrar todo el archivo", [
                     f"Se eliminarán aproximadamente {total} archivos",
                     "subidos a la nube por los usuarios.",
                     "",
                     "Esta acción no se puede deshacer.",
                 ]),
                 reply_markup=InlineKeyboardMarkup([
-                    [btn("✅ ʙᴏʀʀᴀʀ ᴛᴏᴅᴏ", callback_data="admin:cloud_all_yes")],
-                    [btn("❌ ᴄᴀɴᴄᴇʟᴀʀ", callback_data="admin:back")],
+                    [btn("✅ borrar todo", callback_data="admin:cloud_all_yes")],
+                    [btn("❌ cancelar", callback_data="admin:back")],
                 ]),
             )
             return
@@ -7070,13 +7522,13 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             if failed == 0:
                 schedule_data_backup(context.application, "borrado global de archivos de nube")
             await edit_query_message_text(query.message,
-                card("✅ ʙᴏʀʀᴀᴅᴏ ᴅᴇ ɴᴜʙᴇ ᴄᴏᴍᴘʟᴇᴛᴀᴅᴏ", [
+                card("✅ borrado de nube completado", [
                     f"Archivos encontrados: {total}",
                     f"Eliminados: {deleted}",
                     f"Fallos: {failed}",
                     f"Usuarios afectados: {affected}" if failed == 0 else "El historial se conservó para reintentar.",
                 ]),
-                reply_markup=InlineKeyboardMarkup([[btn("⬅️ ᴘᴀɴᴇʟ ᴀᴅᴍɪɴ", callback_data="admin:back")]]),
+                reply_markup=InlineKeyboardMarkup([[btn("⬅️ panel admin", callback_data="admin:back")]]),
             )
             return
 
@@ -7086,11 +7538,11 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             }
             action = "bloquear" if query.data == "admin:block" else "desbloquear"
             await edit_query_message_text(query.message,
-                card("🛡️ ɢᴇꜱᴛɪᴏɴᴀʀ ᴀᴄᴄᴇꜱᴏ", [
+                card("🛡️ gestionar acceso", [
                     f"Envía el ID del usuario que deseas {action}.",
                     "Solo se aceptan IDs numéricos positivos.",
                 ]),
-                reply_markup=InlineKeyboardMarkup([[btn("⬅️ ᴘᴀɴᴇʟ ᴀᴅᴍɪɴ", callback_data="admin:back")]]),
+                reply_markup=InlineKeyboardMarkup([[btn("⬅️ panel admin", callback_data="admin:back")]]),
             )
             return
 
@@ -7103,7 +7555,7 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             jobs = getattr(manager, "jobs", {}) if manager else {}
             completed_jobs = sum(1 for job in jobs.values() if getattr(job, "state", "") == "done") if isinstance(jobs, dict) else 0
             await edit_query_message_text(query.message,
-                card("⚠️ ʙᴏʀʀᴀᴅᴏ ɢʟᴏʙᴀʟ", [
+                card("⚠️ borrado global", [
                     f"Se eliminarán {total_entries} historiales,",
                     f"{total_deliveries} entregas de app y {completed_jobs} tareas completas,",
                     "junto con sus archivos de ToDus S3.",
@@ -7111,8 +7563,8 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                     "Esta acción no se puede deshacer.",
                 ]),
                 reply_markup=InlineKeyboardMarkup([
-                    [btn("✅ ʙᴏʀʀᴀʀ ᴛᴏᴅᴏ", callback_data="admin:all_history_yes")],
-                    [btn("❌ ᴄᴀɴᴄᴇʟᴀʀ", callback_data="admin:back")],
+                    [btn("✅ borrar todo", callback_data="admin:all_history_yes")],
+                    [btn("❌ cancelar", callback_data="admin:back")],
                 ]),
             )
             return
@@ -7122,14 +7574,14 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             if not failed:
                 schedule_data_backup(context.application, "borrado global de historial")
             await edit_query_message_text(query.message,
-                card("⚠️ ʙᴏʀʀᴀᴅᴏ ᴘᴀʀᴄɪᴀʟ" if failed else "✅ ʜɪꜱᴛᴏʀɪᴀʟ ʙᴏʀʀᴀᴅᴏ", [
+                card("⚠️ borrado parcial" if failed else "✅ historial borrado", [
                     f"Usuarios afectados: {affected}" if not failed else "El historial se conservó para reintentar.",
                     f"Enlaces eliminados: {deleted} de {total}",
                     f"Fallos: {failed}",
                     "",
                     "El historial local quedó vacío." if not failed else "Corrige el almacenamiento y vuelve a intentarlo.",
                 ]),
-                reply_markup=InlineKeyboardMarkup([[btn("⬅️ ᴘᴀɴᴇʟ ᴀᴅᴍɪɴ", callback_data="admin:back")]]),
+                reply_markup=InlineKeyboardMarkup([[btn("⬅️ panel admin", callback_data="admin:back")]]),
             )
             return
 
@@ -7173,7 +7625,7 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             context.user_data.pop("admin_state", None)
             await query.answer()
             await edit_query_message_text(query.message,
-                card("📢 ᴅɪꜰᴜꜱɪóɴ", [
+                card("📢 difusión", [
                     "Elige dónde quieres enviar el anuncio.", "",
                     "Usuarios + canal: envía a usuarios registrados y al canal.",
                     f"Solo canal: publica únicamente en {GLOBAL_BROADCAST_CHANNEL}.",
@@ -7186,7 +7638,7 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         if query.data == "admin:report":
             await edit_query_message_text(query.message,
                 admin_report_text(),
-                reply_markup=InlineKeyboardMarkup([[btn("⬅️ ᴘᴀɴᴇʟ ᴀᴅᴍɪɴ", callback_data="admin:back")]]),
+                reply_markup=InlineKeyboardMarkup([[btn("⬅️ panel admin", callback_data="admin:back")]]),
             )
             return
 
@@ -7200,21 +7652,21 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 "Ejemplo: 123456789",
             ]
             await edit_query_message_text(query.message,
-                card("🔍 ᴄᴏɴꜱᴜʟᴛᴀʀ ᴜꜱᴜᴀʀɪᴏ", lines),
-                reply_markup=InlineKeyboardMarkup([[btn("⬅️ ᴘᴀɴᴇʟ ᴀᴅᴍɪɴ", callback_data="admin:back")]]),
+                card("🔍 consultar usuario", lines),
+                reply_markup=InlineKeyboardMarkup([[btn("⬅️ panel admin", callback_data="admin:back")]]),
             )
             return
 
         if query.data == "admin:premium_status":
             context.user_data["admin_state"] = {"step": "premium_status_user"}
             await edit_query_message_text(query.message,
-                card("👑 ᴇꜱᴛᴀᴅᴏ ᴘʀᴇᴍɪᴜᴍ", [
+                card("👑 estado premium", [
                     "Envía el ID numérico de Telegram",
                     "para consultar si tiene Premium activo",
                     "y si su código ya fue validado",
                     "en el móvil vinculado.",
                 ]),
-                reply_markup=InlineKeyboardMarkup([[btn("⬅️ ᴘᴀɴᴇʟ ᴀᴅᴍɪɴ", callback_data="admin:back")]]),
+                reply_markup=InlineKeyboardMarkup([[btn("⬅️ panel admin", callback_data="admin:back")]]),
             )
             return
 
@@ -7232,14 +7684,14 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             schedule_data_backup(context.application, "código Premium reemitido")
             await query.answer("Código nuevo generado.")
             await edit_query_message_text(query.message,
-                card("🔐 ᴄóᴅɪɢᴏ ᴘʀᴇᴍɪᴜᴍ", [
+                card("🔐 código premium", [
                     f"ID: {{mono:{target_id}}}",
                     "Código para entregar al usuario:",
                     f"{{mono:{activation_code}}}",
                     "Válido solo para su ID y el móvil",
                     "que lo verifique primero.",
                 ]),
-                reply_markup=InlineKeyboardMarkup([[btn("⬅️ ᴘᴀɴᴇʟ ᴀᴅᴍɪɴ", callback_data="admin:back")]]),
+                reply_markup=InlineKeyboardMarkup([[btn("⬅️ panel admin", callback_data="admin:back")]]),
             )
             return
 
@@ -7257,8 +7709,8 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                     "Telegram del usuario.",
                 ]
                 await edit_query_message_text(query.message,
-                    card("🆓 ᴀꜱɪɢɴᴀʀ ɢʀᴀᴛɪꜱ", lines),
-                    reply_markup=InlineKeyboardMarkup([[btn("⬅️ ᴘᴀɴᴇʟ ᴀᴅᴍɪɴ", callback_data="admin:back")]]),
+                    card("🆓 asignar gratis", lines),
+                    reply_markup=InlineKeyboardMarkup([[btn("⬅️ panel admin", callback_data="admin:back")]]),
                 )
             else:
                 plan = get_plan_info(plan_key)
@@ -7270,7 +7722,7 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                     "de duración:",
                 ]
                 await edit_query_message_text(query.message,
-                    card(f"⏳ ᴛɪᴇᴍᴘᴏ · {plan['display']}", lines),
+                    card(f"⏳ tiempo · {plan['display']}", lines),
                     reply_markup=admin_duration_keyboard(plan_key),
                 )
             return
@@ -7294,8 +7746,8 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 "del usuario que compró.",
             ]
             await edit_query_message_text(query.message,
-                card("🧾 ᴀᴄᴛɪᴠᴀʀ ᴄᴏᴍᴘʀᴀ", lines),
-                reply_markup=InlineKeyboardMarkup([[btn("⬅️ ᴘᴀɴᴇʟ ᴀᴅᴍɪɴ", callback_data="admin:back")]]),
+                card("🧾 activar compra", lines),
+                reply_markup=InlineKeyboardMarkup([[btn("⬅️ panel admin", callback_data="admin:back")]]),
             )
             return
 
@@ -7315,8 +7767,8 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 "usuario.",
             ]
             await edit_query_message_text(query.message,
-                card("🆔 ɪɴɢʀᴇꜱᴀʀ ᴜꜱᴜᴀʀɪᴏ", lines),
-                reply_markup=InlineKeyboardMarkup([[btn("⬅️ ᴘᴀɴᴇʟ ᴀᴅᴍɪɴ", callback_data="admin:back")]]),
+                card("🆔 ingresar usuario", lines),
+                reply_markup=InlineKeyboardMarkup([[btn("⬅️ panel admin", callback_data="admin:back")]]),
             )
             return
 
@@ -7332,8 +7784,8 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 "Ejemplo: 45, 60, 365...",
             ]
             await edit_query_message_text(query.message,
-                card("✏️ ᴅíᴀꜱ ᴘᴇʀꜱᴏɴᴀʟɪᴢᴀᴅᴏꜱ", lines),
-                reply_markup=InlineKeyboardMarkup([[btn("⬅️ ᴘᴀɴᴇʟ ᴀᴅᴍɪɴ", callback_data="admin:back")]]),
+                card("✏️ días personalizados", lines),
+                reply_markup=InlineKeyboardMarkup([[btn("⬅️ panel admin", callback_data="admin:back")]]),
             )
             return
 
@@ -7365,10 +7817,10 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 lines.append(f"Precio: {price_cup} CUP")
             lines += ["", "¿Confirmar activación y aviso al canal?"]
             await edit_query_message_text(query.message,
-                card("✅ ᴄᴏɴꜰɪʀᴍᴀʀ ᴄᴏᴍᴘʀᴀ", lines),
+                card("✅ confirmar compra", lines),
                 reply_markup=InlineKeyboardMarkup([
-                    [btn("✅ ᴄᴏɴꜰɪʀᴍᴀʀ", callback_data=f"admin:confirm_plan:{plan_key}:{days}:{target_id}")],
-                    [btn("❌ ᴄᴀɴᴄᴇʟᴀʀ", callback_data="admin:back")],
+                    [btn("✅ confirmar", callback_data=f"admin:confirm_plan:{plan_key}:{days}:{target_id}")],
+                    [btn("❌ cancelar", callback_data="admin:back")],
                 ]),
             )
             return
@@ -7435,25 +7887,25 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             lines_admin.append("💾 Guardado correctamente")
 
             await edit_query_message_text(query.message,
-                card("✅ ᴘʟᴀɴ ᴀꜱɪɢɴᴀᴅᴏ", lines_admin),
-                reply_markup=InlineKeyboardMarkup([[btn("⬅️ ᴘᴀɴᴇʟ ᴀᴅᴍɪɴ", callback_data="admin:back")]]),
+                card("✅ plan asignado", lines_admin),
+                reply_markup=InlineKeyboardMarkup([[btn("⬅️ panel admin", callback_data="admin:back")]]),
             )
 
             if plan_key == "premium":
                 channel_lines = [
-                    "✅ ᴀᴜᴛᴏʀɪᴢᴀᴄɪóɴ ᴄᴏɴꜰɪʀᴍᴀᴅᴀ",
-                    f"👤 ᴄᴏᴍᴘʀᴀᴅᴏʀ: {custom_name}",
-                    f"🆔 ɪᴅ: {target_id}",
-                    f"👑 ᴘʟᴀɴ: {plan['display']}",
-                    f"📅 ᴅᴜʀᴀᴄɪóɴ: {f'{days} días' if days > 0 else 'Permanente'}",
-                    "∞ ᴅᴇꜱᴄᴀʀɢᴀꜱ ꜱɪɴ ʟíᴍɪᴛ",
-                    "📦 ᴇɴᴛʀᴇɢᴀ ᴅɪʀᴇᴄᴛᴀ ᴘᴏʀ ᴛᴏᴅᴜꜱ",
-                    f"💳 ᴘᴀɢᴏ: {payment_method}",
-                    f"💰 ᴘʀᴇᴄɪᴏ: {price_cup} CUP",
+                    "✅ autorización confirmada",
+                    f"👤 comprador: {custom_name}",
+                    f"🆔 id: {target_id}",
+                    f"👑 plan: {plan['display']}",
+                    f"📅 duración: {f'{days} días' if days > 0 else 'Permanente'}",
+                    "∞ descargas sin límit",
+                    "📦 entrega directa por todus",
+                    f"💳 pago: {payment_method}",
+                    f"💰 precio: {price_cup} CUP",
                 ]
                 await publish_channel_notice(
                     context.bot,
-                    "💰 ᴘʟᴀɴ ᴘʀᴇᴍɪᴜᴍ ᴀᴄᴛɪᴠᴀᴅᴏ",
+                    "💰 plan premium activado",
                     channel_lines,
                 )
 
@@ -7479,7 +7931,7 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                     "⚡ ¡Disfruta al máximo",
                     "tus descargas!",
                 ]
-                box_user = card("👑 ᴘʟᴀɴ ᴀᴄᴛɪᴠᴀᴅᴏ", user_msg_lines)
+                box_user = card("👑 plan activado", user_msg_lines)
                 await context.bot.send_message(
                     chat_id=target_id,
                     text=f"{box_user}\n\n{BOT_FOOTER}",
@@ -7501,7 +7953,7 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         return
 
     if query.data == "my_quota":
-        box = card("📊 ᴍɪ ᴄᴜᴏᴛᴀ", quota_lines(user.id))
+        box = card("📊 mi cuota", quota_lines(user.id))
         await edit_query_message_text(query.message,
             f"{box}\n\n{BOT_FOOTER}",
             reply_markup=home_keyboard(),
@@ -7534,7 +7986,7 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             await query.answer()
             await edit_query_message_text(
                 query.message,
-                card("❌ ᴅᴇꜱᴄᴀʀɢᴀ ᴄᴀɴᴄᴇʟᴀᴅᴀ", ["No se encolaron los enlaces."]),
+                card("❌ descarga cancelada", ["No se encolaron los enlaces."]),
                 reply_markup=home_keyboard(),
             )
             return
@@ -7570,7 +8022,6 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 context,
                 source_kind="url",
                 source_url=source_url,
-                compress_after_download=bool(pending.get("compress")),
                 delivery_mode=pending.get("delivery_mode"),
                 video_quality=selected_quality,
                 audio_only=audio_only,
@@ -7579,7 +8030,7 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         context.user_data.pop("download_delivery_mode", None)
         await edit_query_message_text(
             query.message,
-            card("✅ ꜰᴏʀᴍᴀᴛᴏ ᴇʟᴇɢɪᴅᴏ", [
+            card("✅ formato elegido", [
                 "Se procesó la selección.",
                 "Revisa los mensajes de cola de cada enlace.",
             ]),
@@ -7603,10 +8054,10 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         jobs = manager.for_user(user.id, {"queued", "downloading", "uploading", "cancelling", "paused"})[:5]
         rows = [[btn(task_state_label(j.state) + " - " + (j.filename or "Tarea")[:18],
                       callback_data=f"j:{j.task_id}:open")] for j in jobs]
-        rows.append([btn("🏠 ɪɴɪᴄɪᴏ", callback_data="home")])
+        rows.append([btn("🏠 inicio", callback_data="home")])
         lines = [task_summary(j) for j in jobs] if jobs else ["No hay tareas activas."]
         await edit_query_message_text(query.message,
-            card("📋 ᴄᴏʟᴀ", lines), reply_markup=InlineKeyboardMarkup(rows),
+            card("📋 cola", lines), reply_markup=InlineKeyboardMarkup(rows),
         )
         return
 
@@ -7619,7 +8070,7 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         ]
         if not persistent and not memory_jobs:
             await edit_query_message_text(query.message,
-                card("📜 ʜɪꜱᴛᴏʀɪᴀʟ", ["No tienes historial", "todavía."]),
+                card("📜 historial", ["No tienes historial", "todavía."]),
                 reply_markup=home_keyboard(),
             )
             return
@@ -7648,9 +8099,9 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                  callback_data=f"j:{job.task_id}:open")]
             for job in memory_jobs[:5]
         )
-        rows.append([btn("🗑️ ʙᴏʀʀᴀʀ ʜɪꜱᴛᴏʀɪᴀʟ", callback_data="history:delete_menu")])
-        rows.append([btn("🏠 ɪɴɪᴄɪᴏ", callback_data="home")])
-        box = card("📜 ʜɪꜱᴛᴏʀɪᴀʟ", lines)
+        rows.append([btn("🗑️ borrar historial", callback_data="history:delete_menu")])
+        rows.append([btn("🏠 inicio", callback_data="home")])
+        box = card("📜 historial", lines)
         await edit_query_message_text(query.message,
             f"{box}\n\n{BOT_FOOTER}",
             reply_markup=InlineKeyboardMarkup(rows),
@@ -7698,7 +8149,7 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         delete_task_history_entry(user.id, index)
         schedule_data_backup(context.application, "borrado de archivo")
         await edit_query_message_text(query.message,
-            card("✅ ᴀʀᴄʜɪᴠᴏ ʙᴏʀʀᴀᴅᴏ", [
+            card("✅ archivo borrado", [
                 "El archivo y su registro",
                 "fueron eliminados.",
             ]),
@@ -7710,8 +8161,8 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         entries = get_task_history(user.id, 10)
         if not entries:
             await edit_query_message_text(query.message,
-                card("🗑️ ʙᴏʀʀᴀʀ ʜɪꜱᴛᴏʀɪᴀʟ", ["No hay registros", "para eliminar."]),
-                reply_markup=InlineKeyboardMarkup([[btn("⬅️ ʜɪꜱᴛᴏʀɪᴀʟ", callback_data="open_history")]]),
+                card("🗑️ borrar historial", ["No hay registros", "para eliminar."]),
+                reply_markup=InlineKeyboardMarkup([[btn("⬅️ historial", callback_data="open_history")]]),
             )
             return
         lines = ["Selecciona qué registro", "quieres eliminar:", ""]
@@ -7719,11 +8170,11 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         for number, entry in enumerate(entries, 1):
             name = (entry.get("filename") or "Archivo")[:24]
             lines.append(f"{number}. {name}")
-            rows.append([btn(f"🗑️ ᴇʟɪᴍɪɴᴀʀ {number}", callback_data=f"history:delete:{number - 1}")])
-        rows.append([btn("🧹 ʙᴏʀʀᴀʀ ᴛᴏᴅᴏ ᴇʟ ʜɪꜱᴛᴏʀɪᴀʟ", callback_data="history:clear:confirm")])
-        rows.append([btn("⬅️ ʜɪꜱᴛᴏʀɪᴀʟ", callback_data="open_history")])
+            rows.append([btn(f"🗑️ eliminar {number}", callback_data=f"history:delete:{number - 1}")])
+        rows.append([btn("🧹 borrar todo el historial", callback_data="history:clear:confirm")])
+        rows.append([btn("⬅️ historial", callback_data="open_history")])
         await edit_query_message_text(query.message,
-            card("🗑️ ʙᴏʀʀᴀʀ ʜɪꜱᴛᴏʀɪᴀʟ", lines),
+            card("🗑️ borrar historial", lines),
             reply_markup=InlineKeyboardMarkup(rows),
         )
         return
@@ -7760,7 +8211,7 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         entries = get_task_history(user.id, 10)
         if not entries:
             await edit_query_message_text(query.message,
-                card("📜 ʜɪꜱᴛᴏʀɪᴀʟ", ["El registro fue eliminado.", "No quedan descargas guardadas."]),
+                card("📜 historial", ["El registro fue eliminado.", "No quedan descargas guardadas."]),
                 reply_markup=home_keyboard(),
             )
             return
@@ -7769,15 +8220,15 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         for number, entry in enumerate(entries, 1):
             name = (entry.get("filename") or "Archivo")[:24]
             lines.append(f"{number}. {name}")
-            rows.append([btn(f"🗑️ ᴇʟɪᴍɪɴᴀʀ {number}", callback_data=f"history:delete:{number - 1}")])
-        rows.append([btn("🧹 ʙᴏʀʀᴀʀ ᴛᴏᴅᴏ ᴇʟ ʜɪꜱᴛᴏʀɪᴀʟ", callback_data="history:clear:confirm")])
-        rows.append([btn("⬅️ ʜɪꜱᴛᴏʀɪᴀʟ", callback_data="open_history")])
-        await edit_query_message_text(query.message, card("🗑️ ʙᴏʀʀᴀʀ ʜɪꜱᴛᴏʀɪᴀʟ", lines), reply_markup=InlineKeyboardMarkup(rows))
+            rows.append([btn(f"🗑️ eliminar {number}", callback_data=f"history:delete:{number - 1}")])
+        rows.append([btn("🧹 borrar todo el historial", callback_data="history:clear:confirm")])
+        rows.append([btn("⬅️ historial", callback_data="open_history")])
+        await edit_query_message_text(query.message, card("🗑️ borrar historial", lines), reply_markup=InlineKeyboardMarkup(rows))
         return
 
     if query.data == "history:clear:confirm":
         await edit_query_message_text(query.message,
-            card("⚠️ ᴄᴏɴꜰɪʀᴍᴀʀ", [
+            card("⚠️ confirmar", [
                 "¿Borrar todo el historial?",
                 "",
                 "Se borrarán los registros",
@@ -7785,8 +8236,8 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 "guardados en ToDus.",
             ]),
             reply_markup=InlineKeyboardMarkup([
-                [btn("✅ ʙᴏʀʀᴀʀ ᴛᴏᴅᴏ", callback_data="history:clear:yes")],
-                [btn("❌ ᴄᴀɴᴄᴇʟᴀʀ", callback_data="history:delete_menu")],
+                [btn("✅ borrar todo", callback_data="history:clear:yes")],
+                [btn("❌ cancelar", callback_data="history:delete_menu")],
             ]),
         )
         return
@@ -7795,27 +8246,27 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         total, deleted, cleared = await clear_personal_cloud_history(user.id, context.application)
         if not cleared:
             await edit_query_message_text(query.message,
-                card("⚠️ ɴᴏ ꜱᴇ ᴘᴜᴅᴏ ʙᴏʀʀᴀʀ", [
+                card("⚠️ no se pudo borrar", [
                     "Algunos archivos siguen en la nube.",
                     "El historial no se eliminó para no perder sus enlaces.",
                     "Inténtalo de nuevo en unos segundos.",
                 ]),
                 reply_markup=InlineKeyboardMarkup([
-                    [btn("🧹 ʀᴇɪɴᴛᴇɴᴛᴀʀ", callback_data="history:clear:confirm")],
-                    [btn("🏠 ɪɴɪᴄɪᴏ", callback_data="home")],
+                    [btn("🧹 reintentar", callback_data="history:clear:confirm")],
+                    [btn("🏠 inicio", callback_data="home")],
                 ]),
             )
             return
         schedule_data_backup(context.application, "borrado total del historial")
         await edit_query_message_text(query.message,
-            card("✅ ʜɪꜱᴛᴏʀɪᴀʟ ʙᴏʀʀᴀᴅᴏ", ["El historial ha sido borrado con éxito."]),
+            card("✅ historial borrado", ["El historial ha sido borrado con éxito."]),
             reply_markup=home_keyboard(),
         )
         return
 
     if query.data == "history:back":
         await edit_query_message_text(query.message,
-            card("📜 ʜɪꜱᴛᴏʀɪᴀʟ", ["Vuelve a abrir /historial", "para ver tus registros."]),
+            card("📜 historial", ["Vuelve a abrir /historial", "para ver tus registros."]),
             reply_markup=home_keyboard(),
         )
         return
@@ -7872,7 +8323,7 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             else:
                 job.retry_count = 0
                 await manager.requeue(job)
-                await _edit_task_status(job, card("🔄 ʀᴇᴀɴᴜᴅᴀɴᴅᴏ", ["Reanudando partes..."]))
+                await _edit_task_status(job, card("🔄 reanudando", ["Reanudando partes..."]))
         elif action == "links":
             await send_task_links(job, context.bot)
         elif action in {"copy", "copy_all"}:
@@ -7915,7 +8366,7 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             delete_task_history_by_task_id(user.id, job.task_id)
             schedule_data_backup(context.application, "borrado de archivo")
             await edit_query_message_text(query.message,
-                card("🗑️ ᴀʀᴄʜɪᴠᴏ ᴇʟɪᴍɪɴᴀᴅᴏ", [
+                card("🗑️ archivo eliminado", [
                     "El archivo fue eliminado",
                     "correctamente de la nube.",
                     "",
@@ -7941,13 +8392,13 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         owner_id = parse_owner_id()
         if not owner_id:
             await edit_query_message_text(query.message,
-                card("💬 ꜱᴏᴘᴏʀᴛᴇ", ["No disponible actualmente."]),
+                card("💬 soporte", ["No disponible actualmente."]),
                 reply_markup=main_keyboard(user.id),
             )
             return
         context.user_data["awaiting_support"] = True
         await edit_query_message_text(query.message,
-            card("💬 ꜱᴏᴘᴏʀᴛᴇ", [
+            card("💬 soporte", [
                 "Escribe tu mensaje y",
                 "se lo enviaré directo",
                 "al administrador.",
@@ -7990,7 +8441,7 @@ async def owner_reply_command(update: Update, context: ContextTypes.DEFAULT_TYPE
     try:
         await context.bot.send_message(
             chat_id=target,
-            text=card("📩 ʀᴇꜱᴘᴜᴇꜱᴛᴀ ᴅᴇ ꜱᴏᴘᴏʀᴛᴇ", [response]),
+            text=card("📩 respuesta de soporte", [response]),
         )
         await message.reply_text(sc("✅ Mensaje enviado."))
     except Exception:
@@ -8001,79 +8452,6 @@ async def owner_reply_command(update: Update, context: ContextTypes.DEFAULT_TYPE
 # ═══════════════════════════════════════════════════════════════
 #  MANEJADORES DE TEXTO Y MULTIMEDIA
 # ═══════════════════════════════════════════════════════════════
-def _parse_tool_clock(value: str) -> int:
-    parts = value.strip().split(":")
-    if len(parts) not in {2, 3} or not all(part.isdigit() for part in parts):
-        raise ValueError("hora inválida")
-    parts = [int(part) for part in parts]
-    if len(parts) == 2:
-        minutes, seconds = parts
-        if seconds >= 60:
-            raise ValueError("segundos inválidos")
-        return minutes * 60 + seconds
-    hours, minutes, seconds = parts
-    if minutes >= 60 or seconds >= 60:
-        raise ValueError("hora inválida")
-    return hours * 3600 + minutes * 60 + seconds
-
-
-async def _send_premium_tool_file(bot_obj, chat_id: int, path: Path, filename: str) -> None:
-    with path.open("rb") as handle:
-        await bot_obj.send_document(chat_id=chat_id, document=handle, filename=filename,
-                                     read_timeout=600, write_timeout=3600, connect_timeout=60)
-
-
-async def _process_premium_tool_media(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
-    mode = context.user_data.get("premium_tool_mode")
-    message = update.effective_message
-    user = update.effective_user
-    if not mode or not message or not user:
-        return False
-    if not (is_owner(user.id) or get_user_plan(user.id) == "premium"):
-        context.user_data.pop("premium_tool_mode", None)
-        await message.reply_text(sc("Estas herramientas son exclusivas de Premium."))
-        return True
-    try:
-        source, filename, _ = await download_telegram_media(message, local_bot_api=True)
-        if mode == "subtitles":
-            output, name = await asyncio.to_thread(extract_embedded_subtitles, source, filename)
-            await _send_premium_tool_file(context.bot, user.id, output, name)
-            await message.reply_text(sc("✅ Subtítulos extraídos en formato SRT."), reply_markup=main_keyboard(user.id))
-            cleanup_tool_directory(output.parent)
-            source.unlink(missing_ok=True)
-            context.user_data.pop("premium_tool_mode", None)
-            return True
-        if mode == "cut":
-            start = int(context.user_data.pop("premium_tool_start", 0))
-            end = int(context.user_data.pop("premium_tool_end", 0))
-            output, name = await asyncio.to_thread(cut_video, source, filename, start, end)
-            await _send_premium_tool_file(context.bot, user.id, output, name)
-            await message.reply_text(sc("✅ Video cortado correctamente."), reply_markup=main_keyboard(user.id))
-            cleanup_tool_directory(output.parent)
-            source.unlink(missing_ok=True)
-            context.user_data.pop("premium_tool_mode", None)
-            return True
-        if mode in {"images", "join"}:
-            directory = context.user_data.get("premium_tool_directory")
-            if not directory:
-                directory = tempfile.mkdtemp(prefix="premium-tool-")
-                context.user_data["premium_tool_directory"] = directory
-            target = Path(directory) / clean_filename(filename, "archivo")
-            shutil.move(str(source), str(target))
-            files = context.user_data.setdefault("premium_tool_files", [])
-            files.append({"path": str(target), "name": filename})
-            if len(files) >= 20:
-                context.user_data["premium_tool_finish_requested"] = True
-            await message.reply_text(sc(f"✅ Archivo añadido ({len(files)}). Pulsa TERMINAR cuando quieras procesarlo."))
-            return True
-    except Exception as exc:
-        log.warning("Herramienta Premium falló para user=%s: %s", user.id, type(exc).__name__)
-        await message.reply_text(sc(f"❌ No se pudo procesar el archivo: {exc}"), reply_markup=main_keyboard(user.id))
-        context.user_data.pop("premium_tool_mode", None)
-        return True
-    return False
-
-
 async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not is_private_update(update):
         return
@@ -8088,25 +8466,103 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         await message.reply_text(sc("Usa el chat privado del bot."))
         return
 
-    if context.user_data.get("premium_tool_mode") == "cut":
-        raw = (message.text or "").replace("–", "-").replace("—", "-")
-        try:
-            start_raw, end_raw = [part.strip() for part in raw.split("-", 1)]
-            start, end = _parse_tool_clock(start_raw), _parse_tool_clock(end_raw)
-            if end <= start:
-                raise ValueError
-            context.user_data["premium_tool_start"] = start
-            context.user_data["premium_tool_end"] = end
-            await message.reply_text(sc("✅ Rango guardado. Ahora envía el video."))
-        except ValueError:
-            await message.reply_text(sc("Usa el formato HH:MM:SS-HH:MM:SS, por ejemplo 00:01:30-00:03:45."))
-        return
-
     text = (message.text or "").strip()
 
     admin_state = context.user_data.get("admin_state")
+    pending_order = store_open_order_for_user(user.id)
+    if (pending_order and pending_order.get("status") == "awaiting_receipt"
+            and not (is_admin(user.id) and str((admin_state or {}).get("step", "")).startswith("store_"))):
+        await message.reply_text(sc("Tu pedido espera un comprobante. Envíalo como foto o documento, o cancela el pedido desde el mensaje anterior."))
+        return
+
     if admin_state and is_admin(user.id):
         step = admin_state.get("step")
+
+        if step == "store_name":
+            title = text.strip()
+            if not 1 <= len(title) <= 80 or any(ord(char) < 32 for char in title):
+                await message.reply_text(sc("El nombre debe tener entre 1 y 80 caracteres."))
+                return
+            admin_state.update({"step": "store_cash_price", "title": title})
+            context.user_data["admin_state"] = admin_state
+            await message.reply_text(sc("Escribe el precio en CUP (entero y mayor que 0)."))
+            return
+
+        if step == "store_cash_price":
+            try:
+                price = int(text.strip())
+                if not 1 <= price <= 10_000_000:
+                    raise ValueError
+            except ValueError:
+                await message.reply_text(sc("Envía un importe entero entre 1 y 10000000 CUP."))
+                return
+            admin_state.update({"step": "store_referral_price", "price_cup": price})
+            context.user_data["admin_state"] = admin_state
+            await message.reply_text(sc("Ahora escribe el precio en saldo de referidos (entero y mayor que 0)."))
+            return
+
+        if step == "store_referral_price":
+            try:
+                referral_price = int(text.strip())
+                if not 1 <= referral_price <= 10_000_000:
+                    raise ValueError
+            except ValueError:
+                await message.reply_text(sc("Envía un importe entero entre 1 y 10000000 de saldo."))
+                return
+            try:
+                product_id = store_create_product(
+                    str(admin_state.get("file_id", "")),
+                    str(admin_state.get("filename", "archivo")),
+                    str(admin_state.get("title", "")),
+                    int(admin_state.get("price_cup", 0)), referral_price,
+                )
+            except (TypeError, ValueError, OSError):
+                log.exception("No se pudo publicar un producto de tienda")
+                await message.reply_text(sc("No se pudo guardar el producto. Vuelve a iniciarlo desde Tienda."))
+                context.user_data.pop("admin_state", None)
+                return
+            context.user_data.pop("admin_state", None)
+            schedule_data_backup(context.application, "producto de tienda publicado")
+            await message.reply_text(
+                card("✅ producto publicado", [
+                    f"Nombre: {admin_state.get('title', '')}",
+                    f"Precio CUP: {int(admin_state['price_cup'])} CUP",
+                    f"Precio referido: {referral_price}$",
+                    f"ID: {{mono:{product_id}}}",
+                    "Ya aparece junto a Premium en la Tienda.",
+                ]),
+                reply_markup=InlineKeyboardMarkup([[btn("🛍️ gestión de tienda", callback_data="admin:store")]]),
+            )
+            return
+
+        if step == "store_premium_referral_price":
+            try:
+                amount = int(text.strip())
+                days = int(admin_state.get("days", 0))
+                store_set_premium_referral_price(days, amount)
+            except (TypeError, ValueError):
+                await message.reply_text(sc("Envía un importe entero entre 0 y 10000000. Usa 0 para desactivar el canje."))
+                return
+            except OSError:
+                log.exception("No se pudo guardar el precio Premium de referidos")
+                await message.reply_text(sc("No se pudo guardar el precio. Inténtalo de nuevo."))
+                return
+                return
+            context.user_data.pop("admin_state", None)
+            schedule_data_backup(context.application, "precio Premium en referidos actualizado")
+            await message.reply_text(
+                card("✅ precio guardado", [
+                    f"Premium · {days} días",
+                    f"Canje: {amount}$ de saldo" if amount else "Canje por saldo desactivado.",
+                    "El precio CUP se mantiene sin cambios.",
+                ]),
+                reply_markup=InlineKeyboardMarkup([[btn("👑 precios Premium", callback_data="admin:store:premium")]]),
+            )
+            return
+
+        if step == "store_file":
+            await message.reply_text(sc("Envía primero el archivo como documento."))
+            return
 
         if step == "ai_create_username":
             try:
@@ -8319,7 +8775,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
                 "destination": admin_state.get("destination", "users"),
             }
             await message.reply_text(
-                card("📎 ᴀᴅᴊᴜɴᴛᴏ ᴏᴘᴄɪᴏɴᴀʟ", [
+                card("📎 adjunto opcional", [
                     "Ahora puedes enviar una foto, un vídeo o un documento, por ejemplo el APK.",
                     "Si quieres texto solamente, pulsa Sin foto, vídeo ni archivo.",
                 ]),
@@ -8448,8 +8904,8 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             action = "bloqueado" if should_block else "desbloqueado"
             detail = "El usuario ya tenía ese estado." if not changed else f"El usuario quedó {action} correctamente."
             await message.reply_text(
-                card("🛡️ ᴀᴄᴄᴇꜱᴏ ᴀᴄᴛᴜᴀʟɪᴢᴀᴅᴏ", [f"ID: {{mono:{target_id}}}", detail]),
-                reply_markup=InlineKeyboardMarkup([[btn("⬅️ ᴘᴀɴᴇʟ ᴀᴅᴍɪɴ", callback_data="admin:back")]]),
+                card("🛡️ acceso actualizado", [f"ID: {{mono:{target_id}}}", detail]),
+                reply_markup=InlineKeyboardMarkup([[btn("⬅️ panel admin", callback_data="admin:back")]]),
             )
             return
 
@@ -8466,14 +8922,14 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
                 "target_id": target_id,
             }
             await message.reply_text(
-                card("💵 ᴍᴏɴᴛᴏ ᴅᴇ ꜱᴀʟᴅᴏ", [
+                card("💵 monto de saldo", [
                     f"ID: {{mono:{target_id}}}",
                     "Envía ahora la cantidad",
                     "entera de pesos a acreditar.",
                     "",
                     "Ejemplo: 250",
                 ]),
-                reply_markup=InlineKeyboardMarkup([[btn("⬅️ ᴘᴀɴᴇʟ ᴀᴅᴍɪɴ", callback_data="admin:back")]]),
+                reply_markup=InlineKeyboardMarkup([[btn("⬅️ panel admin", callback_data="admin:back")]]),
             )
             return
 
@@ -8492,15 +8948,15 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
                 "amount": amount,
             }
             await message.reply_text(
-                card("⚠️ ᴄᴏɴꜰɪʀᴍᴀʀ ꜱᴀʟᴅᴏ", [
+                card("⚠️ confirmar saldo", [
                     f"ID: {{mono:{target_id}}}",
                     f"Cantidad: {amount}$",
                     "",
                     "¿Confirmas esta acreditación?",
                 ]),
                 reply_markup=InlineKeyboardMarkup([
-                    [btn("✅ ᴄᴏɴꜰɪʀᴍᴀʀ", callback_data=f"admin:confirm_balance:{target_id}:{amount}")],
-                    [btn("❌ ᴄᴀɴᴄᴇʟᴀʀ", callback_data="admin:back")],
+                    [btn("✅ confirmar", callback_data=f"admin:confirm_balance:{target_id}:{amount}")],
+                    [btn("❌ cancelar", callback_data="admin:back")],
                 ]),
             )
             return
@@ -8528,13 +8984,13 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
                 return
             total, sent, failed, channel_sent = await broadcast_admin_message(context.bot, body)
             await message.reply_text(
-                card("📢 ᴅɪꜰᴜꜱɪóɴ ᴛᴇʀᴍɪɴᴀᴅᴀ", [
+                card("📢 difusión terminada", [
                     f"Usuarios registrados: {total}",
                     f"Entregados a usuarios: {sent}",
                     f"No entregados a usuarios: {failed}",
                     f"Canal {GLOBAL_BROADCAST_CHANNEL}: {'publicado' if channel_sent else 'no publicado; revisa permisos del bot'}",
                 ]),
-                reply_markup=InlineKeyboardMarkup([[btn("⬅️ ᴘᴀɴᴇʟ ᴀᴅᴍɪɴ", callback_data="admin:back")]]),
+                reply_markup=InlineKeyboardMarkup([[btn("⬅️ panel admin", callback_data="admin:back")]]),
             )
             return
 
@@ -8546,8 +9002,8 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
                     raise ValueError
             except ValueError:
                 await message.reply_text(
-                    card("❌ ᴇʀʀᴏʀ", ["Envía un ID numérico válido."]),
-                    reply_markup=InlineKeyboardMarkup([[btn("⬅️ ᴘᴀɴᴇʟ ᴀᴅᴍɪɴ", callback_data="admin:back")]]),
+                    card("❌ error", ["Envía un ID numérico válido."]),
+                    reply_markup=InlineKeyboardMarkup([[btn("⬅️ panel admin", callback_data="admin:back")]]),
                 )
                 return
             entry = get_user_plan_entry(target_id)
@@ -8577,10 +9033,10 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
                 lines.append(f"📱 Código APK: {status_label}")
             markup_rows = []
             if plan_key in {"premium", "owner"}:
-                markup_rows.append([btn("🔐 ʀᴇᴇᴍɪᴛɪʀ ᴄóᴅɪɢᴏ", callback_data=f"admin:premium_reissue:{target_id}")])
-            markup_rows.append([btn("⬅️ ᴘᴀɴᴇʟ ᴀᴅᴍɪɴ", callback_data="admin:back")])
+                markup_rows.append([btn("🔐 reemitir código", callback_data=f"admin:premium_reissue:{target_id}")])
+            markup_rows.append([btn("⬅️ panel admin", callback_data="admin:back")])
             await message.reply_text(
-                card("👑 ᴇꜱᴛᴀᴅᴏ ᴘʀᴇᴍɪᴜᴍ", lines),
+                card("👑 estado premium", lines),
                 reply_markup=InlineKeyboardMarkup(markup_rows),
             )
             return
@@ -8591,8 +9047,8 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
                 target_id = int(text)
             except ValueError:
                 await message.reply_text(
-                    card("❌ ᴇʀʀᴏʀ", ["Envía un ID numérico válido."]),
-                    reply_markup=InlineKeyboardMarkup([[btn("⬅️ ᴘᴀɴᴇʟ ᴀᴅᴍɪɴ", callback_data="admin:back")]]),
+                    card("❌ error", ["Envía un ID numérico válido."]),
+                    reply_markup=InlineKeyboardMarkup([[btn("⬅️ panel admin", callback_data="admin:back")]]),
                 )
                 return
             plan_key = get_user_plan(target_id)
@@ -8614,8 +9070,8 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             if rem_days is not None:
                 lines.append(f"⏳ Restan: {rem_days} días")
             await message.reply_text(
-                card("🔍 ɪɴꜰᴏ ᴜꜱᴜᴀʀɪᴏ", lines),
-                reply_markup=InlineKeyboardMarkup([[btn("⬅️ ᴘᴀɴᴇʟ ᴀᴅᴍɪɴ", callback_data="admin:back")]]),
+                card("🔍 info usuario", lines),
+                reply_markup=InlineKeyboardMarkup([[btn("⬅️ panel admin", callback_data="admin:back")]]),
             )
             return
 
@@ -8626,8 +9082,8 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
                     raise ValueError
             except ValueError:
                 await message.reply_text(
-                    card("❌ ᴇʀʀᴏʀ", ["Ingresa un número de días mayor a 0."]),
-                    reply_markup=InlineKeyboardMarkup([[btn("⬅️ ᴘᴀɴᴇʟ ᴀᴅᴍɪɴ", callback_data="admin:back")]]),
+                    card("❌ error", ["Ingresa un número de días mayor a 0."]),
+                    reply_markup=InlineKeyboardMarkup([[btn("⬅️ panel admin", callback_data="admin:back")]]),
                 )
                 return
             plan_key = admin_state["plan"]
@@ -8642,8 +9098,8 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
                 "usuario.",
             ]
             await message.reply_text(
-                card("🆔 ɪɴɢʀᴇꜱᴀʀ ᴜꜱᴜᴀʀɪᴏ", lines),
-                reply_markup=InlineKeyboardMarkup([[btn("⬅️ ᴘᴀɴᴇʟ ᴀᴅᴍɪɴ", callback_data="admin:back")]]),
+                card("🆔 ingresar usuario", lines),
+                reply_markup=InlineKeyboardMarkup([[btn("⬅️ panel admin", callback_data="admin:back")]]),
             )
             return
 
@@ -8654,8 +9110,8 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
                     raise ValueError
             except ValueError:
                 await message.reply_text(
-                    card("❌ ᴇʀʀᴏʀ", ["Envía un ID numérico válido."]),
-                    reply_markup=InlineKeyboardMarkup([[btn("⬅️ ᴘᴀɴᴇʟ ᴀᴅᴍɪɴ", callback_data="admin:back")]]),
+                    card("❌ error", ["Envía un ID numérico válido."]),
+                    reply_markup=InlineKeyboardMarkup([[btn("⬅️ panel admin", callback_data="admin:back")]]),
                 )
                 return
             plan_key = admin_state["plan"]
@@ -8667,7 +9123,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
                 "target_id": target_id,
             }
             await message.reply_text(
-                card("🏷️ ɴᴏᴍʙʀᴇ ᴘᴇʀꜱᴏɴᴀʟɪᴢᴀᴅᴏ", [
+                card("🏷️ nombre personalizado", [
                     f"ID: {{mono:{target_id}}}",
                     "",
                     "Escribe un nombre para",
@@ -8676,7 +9132,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
                     "",
                     "Ejemplo: Cliente de Camagüey",
                 ]),
-                reply_markup=InlineKeyboardMarkup([[btn("⬅️ ᴘᴀɴᴇʟ ᴀᴅᴍɪɴ", callback_data="admin:back")]]),
+                reply_markup=InlineKeyboardMarkup([[btn("⬅️ panel admin", callback_data="admin:back")]]),
             )
             return
 
@@ -8684,8 +9140,8 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             custom_name = text.strip()[:80]
             if not custom_name:
                 await message.reply_text(
-                    card("❌ ɴᴏᴍʙʀᴇ ᴠᴀᴄíᴏ", ["Escribe un nombre personalizado válido."]),
-                    reply_markup=InlineKeyboardMarkup([[btn("⬅️ ᴘᴀɴᴇʟ ᴀᴅᴍɪɴ", callback_data="admin:back")]]),
+                    card("❌ nombre vacío", ["Escribe un nombre personalizado válido."]),
+                    reply_markup=InlineKeyboardMarkup([[btn("⬅️ panel admin", callback_data="admin:back")]]),
                 )
                 return
             target_id = int(admin_state["target_id"])
@@ -8699,7 +9155,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
                 "custom_name": custom_name,
             }
             await message.reply_text(
-                card("💳 ᴍéᴛᴏᴅᴏ ᴅᴇ ᴘᴀɢᴏ", [
+                card("💳 método de pago", [
                     f"Nombre: {custom_name}",
                     f"ID: {{mono:{target_id}}}",
                     "",
@@ -8713,7 +9169,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     if context.user_data.get("awaiting_todus_number"):
         number = _normalize_todus_number(text)
         if not re.fullmatch(r"53\d{8}", number):
-            await message.reply_text(card("❌ ɴúᴍᴇʀᴏ ɪɴᴠáʟɪᴅᴏ", [
+            await message.reply_text(card("❌ número inválido", [
                 "Envía un número cubano válido.",
                 "Ejemplo: 5358449084",
             ]), reply_markup=todus_registration_keyboard())
@@ -8721,7 +9177,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         set_user_todus_number(user.id, number)
         context.user_data.pop("awaiting_todus_number", None)
         schedule_data_backup(context.application, "registro de número ToDus")
-        await message.reply_text(card("✅ ɴúᴍᴇʀᴏ ᴛᴏᴅᴜꜱ ɢᴜᴀʀᴅᴀᴅᴏ", [
+        await message.reply_text(card("✅ número todus guardado", [
             f"Número: {{mono:{number}}}",
             "",
             "Ahora envía el archivo o enlace",
@@ -8751,7 +9207,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             )
             context.user_data.pop("awaiting_support", None)
             await message.reply_text(
-                card("✅ ᴇɴᴠɪᴀᴅᴏ", ["Tu mensaje ha sido", "enviado al admin."]),
+                card("✅ enviado", ["Tu mensaje ha sido", "enviado al admin."]),
                 reply_markup=home_keyboard(),
             )
         except Exception:
@@ -8770,13 +9226,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         await message.reply_text(sc(str(exc)))
         return
     delivery_mode = "todus"
-    if not context.user_data.get("premium_compress_mode") and not await require_todus_number(
-        update, context, delivery_mode,
-    ):
-        return
-    compress_mode = bool(context.user_data.pop("premium_compress_mode", False))
-    if compress_mode and not (is_owner(user.id) or get_user_plan(user.id) == "premium"):
-        await message.reply_text(sc("El Compresor Premium es exclusivo de Premium."))
+    if not await require_todus_number(update, context, delivery_mode):
         return
     if source_urls:
         context.user_data.pop("pending_platform_download", None)
@@ -8790,14 +9240,12 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
                     context,
                     source_kind="url",
                     source_url=source_url,
-                    compress_after_download=compress_mode,
                     delivery_mode=delivery_mode,
                 )
         if platform_urls:
             context.user_data["pending_platform_download"] = {
                 "urls": platform_urls,
                 "delivery_mode": delivery_mode,
-                "compress": compress_mode,
             }
             await message.reply_text(
                 platform_format_prompt_text(len(platform_urls)),
@@ -8820,6 +9268,52 @@ async def handle_media(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         await message.reply_text(sc("Usa el chat privado del bot."))
         return
     admin_state = context.user_data.get("admin_state")
+    pending_order = store_open_order_for_user(user.id)
+    if pending_order and pending_order.get("status") == "awaiting_receipt":
+        media = getattr(message, "photo", None)
+        media_type = "photo" if media else "document" if getattr(message, "document", None) else ""
+        if not media_type:
+            await message.reply_text(sc("Envía el comprobante como foto o documento."))
+            return
+        file_obj = media[-1] if media_type == "photo" else message.document
+        order = store_update_order(
+            str(pending_order["id"]), status="receipt_received",
+            receipt_file_id=str(getattr(file_obj, "file_id", "")),
+            receipt_type=media_type,
+            receipt_filename=str(getattr(file_obj, "file_name", "") or "")[:180],
+            receipt_at=datetime.now(timezone.utc).isoformat(),
+        )
+        if not order:
+            await message.reply_text(sc("No se pudo registrar el comprobante. Inténtalo de nuevo."))
+            return
+        await notify_store_admins(context.bot, order, receipt_message=message)
+        await message.reply_text(
+            card("✅ comprobante recibido", [
+                f"Pedido: {order['id']}",
+                "El administrador recibió el aviso.",
+                "Tras verificar el pago, recibirás tu compra aquí.",
+            ]),
+        )
+        return
+
+    if admin_state and is_admin(user.id) and admin_state.get("step") == "store_file":
+        document = getattr(message, "document", None)
+        if not document:
+            await message.reply_text(sc("Envía el producto como documento de Telegram."))
+            return
+        size = int(getattr(document, "file_size", 0) or 0)
+        if size > BOT_API_SEND_LIMIT:
+            await message.reply_text(sc("El archivo supera el máximo de 50 MiB. Envía otro archivo."))
+            return
+        admin_state.update({
+            "step": "store_name",
+            "file_id": str(getattr(document, "file_id", "")),
+            "filename": str(getattr(document, "file_name", "") or "archivo")[:180],
+        })
+        context.user_data["admin_state"] = admin_state
+        await message.reply_text(sc("Archivo recibido. Escribe el nombre que verán los usuarios (máximo 80 caracteres)."))
+        return
+
     if admin_state and is_owner(user.id):
         step = admin_state.get("step")
         if step == "broadcast_media":
@@ -8872,16 +9366,12 @@ async def handle_media(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
                 reply_markup=broadcast_cancel_keyboard(),
             )
             return
-    if await _process_premium_tool_media(update, context):
-        return
     allowed: set[int] = context.application.bot_data["allowed_users"]
     if allowed and user.id not in allowed and not is_owner(user.id):
         await message.reply_text(sc("Bot limitado a usuarios autorizados."))
         return
     delivery_mode = "todus"
-    if not context.user_data.get("premium_compress_mode") and not await require_todus_number(
-        update, context, delivery_mode,
-    ):
+    if not await require_todus_number(update, context, delivery_mode):
         return
     size_hint = None
     for media_name in ("document", "video", "animation", "audio", "voice", "video_note"):
@@ -8901,14 +9391,7 @@ async def handle_media(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         if not ok:
             await message.reply_text(err_msg, reply_markup=quota_exhausted_keyboard())
             return
-    compress_mode = bool(context.user_data.pop("premium_compress_mode", False))
-    if compress_mode and not (is_owner(user.id) or get_user_plan(user.id) == "premium"):
-        await message.reply_text(sc("El Compresor Premium es exclusivo de Premium."))
-        return
-    await enqueue_transfer(
-        update, context, source_kind="media",
-        compress_after_download=compress_mode,
-    )
+    await enqueue_transfer(update, context, source_kind="media")
     context.user_data.pop("download_delivery_mode", None)
 
 
@@ -8962,7 +9445,7 @@ def app_update_ban_notice_text(event: dict) -> str:
         f"Device ID: {{mono:{device_id}}}",
         f"Telegram ID: {{mono:{linked_user}}}" if linked_user is not None and linked_user > 0 else "Telegram ID: dispositivo no vinculado",
     ]
-    return card("⛔ ʙʟᴏǫᴜᴇᴏ ᴘᴏʀ ᴀᴄᴛᴜᴀʟɪᴢᴀᴄɪóɴ", lines)
+    return card("⛔ bloqueo por actualización", lines)
 
 
 def _register_app_update_ban_notifier(application: Application, loop: asyncio.AbstractEventLoop, configure) -> None:
@@ -9700,7 +10183,7 @@ async def sync_app_task_request(application: Application, action: str, user_id: 
         try:
             status_message = await application.bot.send_message(
                 chat_id=user_id,
-                text=card("⏳ ᴇɴ ᴄᴏʟᴀ", ["Solicitud desde Tod4S3 Sync", "Esperando turno..."]),
+                text=card("⏳ en cola", ["Solicitud desde Tod4S3 Sync", "Esperando turno..."]),
             )
         except Exception:
             return {"ok": False, "error": "bot_chat_unavailable",
@@ -9722,14 +10205,14 @@ async def sync_app_task_request(application: Application, action: str, user_id: 
             log.exception("No se pudo encolar una URL enviada desde Android user=%s", user_id)
             return {"ok": False, "error": "queue_unavailable"}, 503
         if not accepted:
-            await status_message.edit_text(card("🚫 ᴄᴜᴘᴏ ᴄᴏᴍᴘʟᴇᴛᴏ", [
+            await status_message.edit_text(card("🚫 cupo completo", [
                 f"Tu plan permite {queue_limit} tareas en cola.",
                 "Espera a que termine una y vuelve a intentarlo.",
             ]))
             return {"ok": False, "error": "queue_limit",
                     "message": f"Tu plan permite {queue_limit} tareas en cola."}, 429
         ensure_task_workers(application)
-        await _edit_task_status(job, card("⏳ ᴇɴ ᴄᴏʟᴀ", ["Solicitud desde Tod4S3 Sync", "Esperando turno..."]))
+        await _edit_task_status(job, card("⏳ en cola", ["Solicitud desde Tod4S3 Sync", "Esperando turno..."]))
         return {"ok": True, "task_id": job.task_id, "state": job.state}, 202
 
     if action == "list":

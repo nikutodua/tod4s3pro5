@@ -35,6 +35,7 @@ STATE_KEYS = (
     "daily_usage.json",
     "task_history.json",
     "users.json",
+    "store.json",
     "admin_audit.json",
     "todus_users.json",
     "todus_auth.json",
