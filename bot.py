@@ -107,7 +107,7 @@ MAX_REDIRECTS = 5
 URL_MAX_CHARS = 2048
 MIB = 1024 ** 2
 GIB = 1024 ** 3
-FREE_JOIN_QUOTA_BYTES = GIB
+FREE_JOIN_QUOTA_BYTES = 600 * MIB
 DATA_PACKAGES = {
     "500mb": {"name": "500 MB", "bytes": 500 * MIB, "price": 5},
     "1gb": {"name": "1 GB", "bytes": GIB, "price": 10},
@@ -494,7 +494,10 @@ def _save_json(path: str, data: dict) -> None:
 
 
 def _ensure_data_quota_fields(entry: dict) -> dict:
-    """Initializes the free daily quota and preserves purchased data packages."""
+    """Initializes the 600 MB free daily quota and preserves purchased packages."""
+    had_legacy_quota = "data_quota_remaining_bytes" in entry
+    had_free_quota = "free_quota_remaining_bytes" in entry
+    had_free_quota_limit = "free_quota_limit_bytes" in entry
     try:
         remaining = max(0, int(entry.get("data_quota_remaining_bytes", FREE_JOIN_QUOTA_BYTES)))
     except (TypeError, ValueError):
@@ -507,23 +510,53 @@ def _ensure_data_quota_fields(entry: dict) -> dict:
     entry["data_quota_total_bytes"] = total
     entry.setdefault("data_quota_used_bytes", max(0, total - remaining))
     if "free_quota_remaining_bytes" not in entry:
-        # Migrate the old combined balance: up to 1 GB is the free quota and
-        # anything above it is treated as purchased/referral data.
-        free_remaining = min(remaining, FREE_JOIN_QUOTA_BYTES)
+        if had_legacy_quota:
+            # Legacy records used a combined balance and a 1 GiB free bucket.
+            # Preserve an explicit purchased-data balance when one is available.
+            try:
+                bonus_remaining = max(0, int(entry.get("data_bonus_remaining_bytes", 0)))
+            except (TypeError, ValueError):
+                bonus_remaining = 0
+            if "data_bonus_remaining_bytes" in entry:
+                legacy_free_remaining = min(GIB, max(0, remaining - bonus_remaining))
+            else:
+                # Otherwise, only a balance above the old free allowance can
+                # be identified safely as purchased/referral data.
+                legacy_free_remaining = min(remaining, GIB)
+                bonus_remaining = max(0, remaining - GIB)
+            legacy_free_used = max(0, GIB - legacy_free_remaining)
+            free_remaining = max(0, FREE_JOIN_QUOTA_BYTES - legacy_free_used)
+        else:
+            free_remaining = FREE_JOIN_QUOTA_BYTES
+            try:
+                bonus_remaining = max(0, int(entry.get("data_bonus_remaining_bytes", 0)))
+            except (TypeError, ValueError):
+                bonus_remaining = 0
         entry["free_quota_remaining_bytes"] = free_remaining
-        entry["data_bonus_remaining_bytes"] = max(0, remaining - free_remaining)
-        entry["free_quota_reset_at"] = datetime.now(timezone.utc).isoformat()
+        entry["data_bonus_remaining_bytes"] = bonus_remaining
+        entry.setdefault("free_quota_reset_at", datetime.now(timezone.utc).isoformat())
+        entry["free_quota_limit_bytes"] = FREE_JOIN_QUOTA_BYTES
     else:
         try:
-            entry["free_quota_remaining_bytes"] = max(
-                0, min(FREE_JOIN_QUOTA_BYTES, int(entry["free_quota_remaining_bytes"]))
-            )
+            previous_remaining = max(0, int(entry["free_quota_remaining_bytes"]))
         except (TypeError, ValueError):
-            entry["free_quota_remaining_bytes"] = FREE_JOIN_QUOTA_BYTES
+            previous_remaining = FREE_JOIN_QUOTA_BYTES
+        try:
+            previous_limit = max(0, int(entry.get("free_quota_limit_bytes", GIB)))
+        except (TypeError, ValueError):
+            previous_limit = GIB
+        previous_used = max(0, previous_limit - min(previous_limit, previous_remaining))
+        entry["free_quota_remaining_bytes"] = max(0, FREE_JOIN_QUOTA_BYTES - previous_used)
+        entry["free_quota_limit_bytes"] = FREE_JOIN_QUOTA_BYTES
         try:
             entry["data_bonus_remaining_bytes"] = max(0, int(entry.get("data_bonus_remaining_bytes", 0)))
         except (TypeError, ValueError):
             entry["data_bonus_remaining_bytes"] = 0
+    if not had_free_quota_limit:
+        previous_limit = GIB if had_legacy_quota or had_free_quota else FREE_JOIN_QUOTA_BYTES
+        total = FREE_JOIN_QUOTA_BYTES + max(0, total - previous_limit)
+    current_available = int(entry["free_quota_remaining_bytes"]) + int(entry["data_bonus_remaining_bytes"])
+    entry["data_quota_total_bytes"] = max(current_available, total)
     return entry
 
 
@@ -1307,7 +1340,7 @@ def _active_plan_summary_lines(user_id: int) -> list[str]:
         bonus = max(0, remaining - free_remaining)
         lines.extend([
             "Consumo gratis (24 h):",
-            f"{(FREE_JOIN_QUOTA_BYTES - free_remaining) / GIB:.2f} / 1.00 GB",
+            f"{data_quota_label(FREE_JOIN_QUOTA_BYTES - free_remaining)} / {data_quota_label(FREE_JOIN_QUOTA_BYTES)}",
             f"Disponible total: {data_quota_label(remaining)}",
             f"Paquetes sin vencer: {data_quota_label(bonus)}",
         ])
@@ -2366,7 +2399,7 @@ def quota_lines(user_id: int) -> list[str]:
     bar = "▓" * filled + "░" * (width - filled)
     plan_label = "Gratis + paquetes de datos" if plan["rank"] == 0 else f"{plan['badge']} {plan['display']} + datos prepagados"
     period_line = (
-        "♻️ Plan Gratis: 1 GB se renueva cada 24 h."
+        "♻️ Plan Gratis: 600 MB se renuevan cada 24 h."
         if plan["rank"] == 0
         else "♾️ Los paquetes no vencen; se consumen al transferir."
     )
@@ -3031,9 +3064,9 @@ def plans_text(user_id: int, bot_username: str | None = None) -> str:
             "",
             f"💰 Saldo de referidos: {balance}$",
             "",
-            "🎁 Recibes 1 GB gratis",
+            "🎁 Recibes 600 MB gratis",
             "y 5$ de bienvenida.",
-            "El 1 GB gratuito se renueva cada 24 h.",
+            "Los 600 MB gratuitos se renuevan cada 24 h.",
             "👥 Cada referido válido te da 5$.",
             "Los paquetes no vencen y se descuentan al completar transferencias.",
             "",
@@ -3057,7 +3090,7 @@ def plans_text(user_id: int, bot_username: str | None = None) -> str:
 def plans_keyboard(user_id: int, bot_username: str | None = None) -> InlineKeyboardMarkup:
     link = referral_link(user_id, bot_username)
     share_url = "https://t.me/share/url?url=" + quote(link, safe="") + "&text=" + quote(
-        "Únete a TodusS3 Bot y recibe 1 GB gratis y 5$ de saldo.", safe=""
+        "Únete a TodusS3 Bot y recibe 600 MB gratis y 5$ de saldo.", safe=""
     )
     rows = [
         [btn("📤 ᴄᴏᴍᴘᴀʀᴛɪʀ ᴇʟ ʙᴏᴛ", url=share_url),
@@ -3336,7 +3369,7 @@ def admin_panel_text() -> str:
         "",
         "Datos y saldo virtual:",
         "",
-        "🎁 Registro: 1 GB gratis y 5$.",
+        "🎁 Registro: 600 MB gratis y 5$.",
         "👥 Referido válido: +5$.",
         "500 MB: 5$ · 1 GB: 10$ · 2 GB: 20$",
         "3 GB: 30$ · 5 GB: 50$ · 20 GB: 200$",
@@ -3531,7 +3564,7 @@ HELP_PAGES = [
         "⚡ Rápido y seguro.",
         "",
         "🎁 El bot es gratuito:",
-        "incluye 1 GB gratis cada 24 h.",
+        "incluye 600 MB gratis cada 24 h.",
         "👥 Funciona por referidos.",
         "💎 Comprar Premium es opcional.",
     ]),
@@ -5249,7 +5282,7 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     if channel_prompt_completed(user.id):
         referral_notice = ""
         if await complete_pending_referral(user.id, context):
-            referral_notice = "\n\n🎁 Recibiste 1 GB gratis y 5$ de bienvenida por entrar con un enlace de invitación."
+            referral_notice = "\n\n🎁 Recibiste 600 MB gratis y 5$ de bienvenida por entrar con un enlace de invitación."
         await send_welcome_message(
             update.effective_message,
             user.id,
@@ -6391,7 +6424,7 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         mark_channel_prompt_completed(user.id)
         referral_notice = ""
         if await complete_pending_referral(user.id, context):
-            referral_notice = "\n\n🎁 Recibiste 1 GB gratis y 5$ de bienvenida por entrar con un enlace de invitación."
+            referral_notice = "\n\n🎁 Recibiste 600 MB gratis y 5$ de bienvenida por entrar con un enlace de invitación."
         await edit_welcome_message(
             query.message,
             user.id,

@@ -34,11 +34,13 @@ def test_welcome_places_free_plan_and_consumption_before_identity_and_escapes_ht
     _use_temp_storage(monkeypatch, tmp_path)
     user_id = 123
     _save_plan_and_usage(user_id, "free", GIB // 2)
+    free_limit = bot.FREE_JOIN_QUOTA_BYTES
     bot._save_json(bot.USERS_DATA_FILE, {"users": {str(user_id): {
-        "free_quota_remaining_bytes": GIB // 2,
+        "free_quota_remaining_bytes": free_limit // 2,
+        "free_quota_limit_bytes": free_limit,
         "data_bonus_remaining_bytes": 1_000_000,
-        "data_quota_remaining_bytes": GIB // 2 + 1_000_000,
-        "data_quota_total_bytes": GIB + 1_000_000,
+        "data_quota_remaining_bytes": free_limit // 2 + 1_000_000,
+        "data_quota_total_bytes": free_limit + 1_000_000,
         "free_quota_reset_at": datetime.now(timezone.utc).isoformat(),
         "balance": 5,
     }}})
@@ -47,7 +49,7 @@ def test_welcome_places_free_plan_and_consumption_before_identity_and_escapes_ht
 
     assert text.index(bot.sc("Plan activo")) < text.index(bot.sc("Consumo gratis (24 h):"))
     assert text.index(bot.sc("Consumo gratis (24 h):")) < text.index(bot.sc("Nombre:"))
-    assert "0.50 / 1.00 ɢʙ" in text
+    assert "300 ᴍʙ / 600 ᴍʙ" in text
     assert bot.sc("Paquetes sin vencer") in text
     assert "&lt;ᴀɴᴀ &amp; ᴄᴏ&gt;" in text
     assert "<Ana & Co>" not in text

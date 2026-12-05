@@ -86,7 +86,7 @@ Las tareas de usuarios VIP reciben prioridad en la cola, conservando el orden FI
 
 ## Saldo y referidos
 
-Cada usuario recibe al registrarse **1 GB de datos gratis** y **5$ de saldo virtual**. Cada referido válido añade 5$ al saldo del invitador, una sola vez. Cuando se agota la cuota, el usuario puede comprar desde **Saldo y planes** usando ese saldo virtual (no se procesa dinero real): 500 MB por 5$, 1 GB por 10$, 2 GB por 20$, 3 GB por 30$, 5 GB por 50$ o 20 GB por 200$.
+Cada usuario recibe **600 MB de datos gratis cada 24 horas** y **5$ de saldo virtual**. Cada referido válido añade 5$ al saldo del invitador, una sola vez. Cuando se agota la cuota gratuita, el usuario puede comprar desde **Saldo y planes** usando ese saldo virtual (no se procesa dinero real): 500 MB por 5$, 1 GB por 10$, 2 GB por 20$, 3 GB por 30$, 5 GB por 50$ o 20 GB por 200$.
 
 Los paquetes se acumulan, no vencen por tiempo y solo se descuentan cuando termina correctamente una transferencia. El botón de saldo muestra el enlace personal, el saldo, los paquetes y sus acciones de compra dentro del mismo mensaje. Los roles VIP que asigne un administrador siguen siendo independientes de estos paquetes de datos.
 

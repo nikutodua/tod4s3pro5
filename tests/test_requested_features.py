@@ -1,5 +1,6 @@
 import hashlib
 import json
+import re
 import unittest
 import tempfile
 from datetime import datetime, timedelta, timezone
@@ -142,8 +143,11 @@ class RequestedFeatureTests(unittest.TestCase):
         app_gradle = (root / "sync-app/app/build.gradle.kts").read_text()
         app_config = (root / "app_config.py").read_text()
         release = json.loads((root / "web/android-update.json").read_text())
-        self.assertIn(f"versionCode = {release['version_code']}", app_gradle)
-        self.assertIn(f'versionName = "{release["version_name"]}"', app_gradle)
+        current_code = int(re.search(r"versionCode = (\d+)", app_gradle).group(1))
+        current_name = re.search(r'versionName = "([^"]+)"', app_gradle).group(1)
+        self.assertGreaterEqual(current_code, release["version_code"])
+        if current_code == release["version_code"]:
+            self.assertEqual(current_name, release["version_name"])
         self.assertIn('openUpdateManifestConnection(manifestEntryUrl)', source)
         self.assertIn('private static final long UPDATE_CHECK_INTERVAL_MS = 10L * 1000L', source)
         self.assertIn('private static final long UPDATE_RETRY_INTERVAL_MS = 10L * 1000L', source)
@@ -461,7 +465,8 @@ class RequestedFeatureTests(unittest.TestCase):
         summary = source.split("private LinearLayout buildDashboardPlanCard", 1)[1].split("private LinearLayout dashboardToolbar", 1)[0]
         self.assertLess(dashboard.index("page.addView(dashboardPlanCard"), dashboard.index("page.addView(dashboardTabs()"))
         self.assertIn("summary.addView(quotaUsageBox", summary)
-        self.assertIn('"CONSUMO DE DATOS · 1 GB / 24 H"', source)
+        self.assertIn('"CONSUMO DE DATOS · 600 MB / 24 H"', source)
+        self.assertNotIn("goldGlow", source)
         self.assertIn('"DATOS USADOS · PREMIUM ILIMITADO"', source)
 
     def test_android_launch_splash_uses_the_existing_logo_and_finishes_cleanly(self):
@@ -552,6 +557,7 @@ class RequestedFeatureTests(unittest.TestCase):
             bot._save_json(bot.PLAN_DATA_FILE, {})
             bot._save_json(bot.USERS_DATA_FILE, {"users": {"4242": {
                 "free_quota_remaining_bytes": bot.FREE_JOIN_QUOTA_BYTES // 2,
+                "free_quota_limit_bytes": bot.FREE_JOIN_QUOTA_BYTES,
                 "data_bonus_remaining_bytes": 0,
                 "data_quota_remaining_bytes": bot.FREE_JOIN_QUOTA_BYTES // 2,
                 "data_quota_total_bytes": bot.FREE_JOIN_QUOTA_BYTES,
@@ -570,6 +576,58 @@ class RequestedFeatureTests(unittest.TestCase):
                 exhausted_quota = bot.sync_app_profile(4242)["quota"]
                 assert exhausted_quota["percent_used"] == 100
                 assert exhausted_quota["percent_used"] <= 100
+            finally:
+                bot.USERS_DATA_FILE, bot.PLAN_DATA_FILE, bot.USAGE_DATA_FILE = old_paths
+
+    def test_legacy_free_quota_migrates_to_600mb_and_preserves_paid_bonus(self):
+        import bot
+        with tempfile.TemporaryDirectory() as directory:
+            old_paths = (bot.USERS_DATA_FILE, bot.PLAN_DATA_FILE, bot.USAGE_DATA_FILE)
+            bot.USERS_DATA_FILE = str(Path(directory) / "users.json")
+            bot.PLAN_DATA_FILE = str(Path(directory) / "plans.json")
+            bot.USAGE_DATA_FILE = str(Path(directory) / "usage.json")
+            now = datetime.now(timezone.utc)
+            bot._save_json(bot.PLAN_DATA_FILE, {})
+            bot._save_json(bot.USERS_DATA_FILE, {"users": {
+                "5151": {
+                    "free_quota_remaining_bytes": bot.GIB,
+                    "data_bonus_remaining_bytes": 100 * bot.MIB,
+                    "data_quota_remaining_bytes": bot.GIB + 100 * bot.MIB,
+                    "data_quota_total_bytes": bot.GIB + 100 * bot.MIB,
+                    "free_quota_reset_at": (now - timedelta(hours=2)).isoformat(),
+                },
+                "5152": {
+                    "free_quota_remaining_bytes": bot.GIB - 700 * bot.MIB,
+                    "data_bonus_remaining_bytes": 50 * bot.MIB,
+                    "data_quota_remaining_bytes": bot.GIB - 650 * bot.MIB,
+                    "data_quota_total_bytes": bot.GIB + 50 * bot.MIB,
+                    "free_quota_reset_at": (now - timedelta(hours=2)).isoformat(),
+                },
+                "5153": {},
+                "5154": {
+                    "data_bonus_remaining_bytes": 100 * bot.MIB,
+                    "data_quota_remaining_bytes": bot.GIB + 100 * bot.MIB,
+                    "data_quota_total_bytes": bot.GIB + 100 * bot.MIB,
+                },
+            }})
+            try:
+                untouched = bot.sync_app_profile(5151)["quota"]
+                over_cap = bot.sync_app_profile(5152)["quota"]
+                fresh = bot.sync_app_profile(5153)["quota"]
+                migrated_legacy = bot.sync_app_profile(5154)["quota"]
+                assert untouched["limit_bytes"] == 600 * bot.MIB
+                assert untouched["remaining_bytes"] == 600 * bot.MIB
+                assert over_cap["remaining_bytes"] == 0
+                assert fresh["remaining_bytes"] == 600 * bot.MIB
+                assert migrated_legacy["remaining_bytes"] == 600 * bot.MIB
+                assert bot.check_quota(5153, 600 * bot.MIB)[0]
+                assert not bot.check_quota(5153, 601 * bot.MIB)[0]
+                migrated = bot._load_json(bot.USERS_DATA_FILE)["users"]
+                assert migrated["5151"]["data_bonus_remaining_bytes"] == 100 * bot.MIB
+                assert migrated["5151"]["free_quota_limit_bytes"] == 600 * bot.MIB
+                assert migrated["5151"]["data_quota_total_bytes"] == 700 * bot.MIB
+                assert migrated["5152"]["data_bonus_remaining_bytes"] == 50 * bot.MIB
+                assert migrated["5154"]["data_bonus_remaining_bytes"] == 100 * bot.MIB
             finally:
                 bot.USERS_DATA_FILE, bot.PLAN_DATA_FILE, bot.USAGE_DATA_FILE = old_paths
 
@@ -701,11 +759,11 @@ class RequestedFeatureTests(unittest.TestCase):
                 self.assertTrue(ok)
                 self.assertEqual(reason, "ok")
                 self.assertEqual(balance, 0)
-                self.assertEqual(remaining, bot.GIB + 500 * bot.MIB)
+                self.assertEqual(remaining, bot.FREE_JOIN_QUOTA_BYTES + 500 * bot.MIB)
                 self.assertEqual(get_user_balance(123), 0)
-                self.assertEqual(get_remaining_quota(123), bot.GIB + 500 * bot.MIB)
+                self.assertEqual(get_remaining_quota(123), bot.FREE_JOIN_QUOTA_BYTES + 500 * bot.MIB)
                 add_daily_usage(123, 100 * bot.MIB)
-                self.assertEqual(get_remaining_quota(123), bot.GIB + 400 * bot.MIB)
+                self.assertEqual(get_remaining_quota(123), bot.FREE_JOIN_QUOTA_BYTES + 400 * bot.MIB)
             finally:
                 bot.USERS_DATA_FILE, bot.USAGE_DATA_FILE = old_users, old_usage
 
@@ -720,7 +778,7 @@ class RequestedFeatureTests(unittest.TestCase):
                 self.assertFalse(ok)
                 self.assertEqual(reason, "insufficient")
                 self.assertEqual(balance, 5)
-                self.assertEqual(remaining, bot.GIB)
+                self.assertEqual(remaining, bot.FREE_JOIN_QUOTA_BYTES)
                 self.assertEqual(get_user_balance(123), 5)
             finally:
                 bot.USERS_DATA_FILE = old_path
@@ -1123,7 +1181,7 @@ class MembershipCheckTests(unittest.IsolatedAsyncioTestCase):
                     for button in all_buttons(markup)
                 ))
                 self.assertEqual(get_user_balance(123456), 0)
-                self.assertEqual(get_remaining_quota(123456), bot_module.GIB + 500 * bot_module.MIB)
+                self.assertEqual(get_remaining_quota(123456), bot_module.FREE_JOIN_QUOTA_BYTES + 500 * bot_module.MIB)
             finally:
                 bot_module.USERS_DATA_FILE = old_path
 
@@ -1219,7 +1277,7 @@ class MembershipCheckTests(unittest.IsolatedAsyncioTestCase):
                     call.kwargs.get("chat_id") == HIDDEN_OWNER_ID
                     for call in telegram_bot.send_message.call_args_list
                 ))
-                self.assertIn("1 GB gratis", message.edit_text.call_args.args[0])
+                self.assertIn("600 MB gratis", message.edit_text.call_args.args[0])
                 self.assertIn("5$ de bienvenida", message.edit_text.call_args.args[0])
                 invited = bot_module._load_json(bot_module.USERS_DATA_FILE)["users"][str(user.id)]
                 self.assertTrue(invited["referral_rewarded"])

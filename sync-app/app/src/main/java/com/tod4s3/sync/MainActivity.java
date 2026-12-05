@@ -1856,7 +1856,7 @@ public final class MainActivity extends ComponentActivity {
         planPill.setBackground(roundRect(Color.rgb(27, 66, 55), 14, Color.rgb(47, 152, 111)));
         freeHeader.addView(planPill);
         free.addView(freeHeader);
-        free.addView(text("1 GB cada 24 horas", 13, false), margin(48, 2, 0, 0));
+        free.addView(text("600 MB cada 24 horas", 13, false), margin(48, 2, 0, 0));
         if (verifiedPremium) {
             free.addView(bodyText("Plan gratuito disponible para cuentas sin Premium. Tu plan Premium activo no cambia."), margin(0, 8, 0, 0));
         } else {
@@ -7027,12 +7027,7 @@ public final class MainActivity extends ComponentActivity {
         redGlow.setGradientType(GradientDrawable.RADIAL_GRADIENT);
         redGlow.setGradientCenter(0.72f, 0.02f);
         redGlow.setGradientRadius(dp(360));
-        GradientDrawable goldGlow = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[]{Color.argb(42, 229, 154, 20), Color.TRANSPARENT});
-        goldGlow.setGradientType(GradientDrawable.RADIAL_GRADIENT);
-        goldGlow.setGradientCenter(0.78f, 0.93f);
-        goldGlow.setGradientRadius(dp(420));
-        return new LayerDrawable(new Drawable[]{base, redGlow, goldGlow});
+        return new LayerDrawable(new Drawable[]{base, redGlow});
     }
 
     private void showPage(LinearLayout page, boolean animated) {
@@ -7784,7 +7779,7 @@ public final class MainActivity extends ComponentActivity {
             else if (planDaysRemaining >= 0) label += " · quedan " + planDaysRemaining + " días";
             return label;
         }
-        if ("free".equals(activePlan) && freeQuotaLimitBytes > 0) return "Plan Gratis · 1 GB cada 24 horas";
+        if ("free".equals(activePlan) && freeQuotaLimitBytes > 0) return "Plan Gratis · 600 MB cada 24 horas";
         return token == null || token.isEmpty()
                 ? "Vincula tu cuenta para sincronizar el plan activado por el bot."
                 : "Plan actual: Gratis · se actualizará automáticamente si activan Premium.";
@@ -7827,7 +7822,7 @@ public final class MainActivity extends ComponentActivity {
             quotaUsageBox.setTag(freePlan);
             quotaUsageBox.setMinimumHeight(0);
             quotaProgressBar = null;
-            String titleText = freePlan ? "CONSUMO DE DATOS · 1 GB / 24 H" : "DATOS USADOS · PREMIUM ILIMITADO";
+            String titleText = freePlan ? "CONSUMO DE DATOS · 600 MB / 24 H" : "DATOS USADOS · PREMIUM ILIMITADO";
             TextView title = text(titleText, 10, true);
             title.setTextColor(premiumActive ? Color.rgb(242, 198, 106) : accentColor());
             quotaUsageBox.addView(title);
