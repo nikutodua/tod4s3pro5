@@ -27,15 +27,34 @@ def test_store_catalog_combines_premium_and_uploaded_files_with_dual_prices(monk
     premium = next(item for item in catalog if item["id"] == "premium-15")
     product = next(item for item in catalog if item["id"] == product_id)
     text = bot.store_text()
+    keyboard = bot.store_keyboard(123)
+    labels = [button.text for button in _buttons(keyboard)]
 
     assert premium["price_cup"] == 250
     assert premium["referral_price"] == 75
     assert product["price_cup"] == 250
     assert product["referral_price"] == 40
-    assert "Premium · 15 días" in text
-    assert "Guía digital" in text
-    assert "250 CUP" in text
-    assert "40$ de saldo" in text
+    assert "Premium · 15 días" not in text
+    assert "Guía digital" not in text
+    assert "Página" not in text
+    assert any("Premium · 15 días" in label and "250 CUP" in label for label in labels)
+    assert any("Guía digital" in label and "250 CUP" in label and "40$" in label for label in labels)
+
+
+def test_store_pagination_uses_buttons_without_page_counter(monkeypatch, tmp_path):
+    _use_store_files(monkeypatch, tmp_path)
+    for number in range(6):
+        bot.store_create_product(f"file-{number}", f"item-{number}.zip", f"Item {number}", 20, 0)
+
+    first_page = bot.store_keyboard(123, 0)
+    last_page = bot.store_keyboard(123, 1)
+    first_callbacks = [button.callback_data for button in _buttons(first_page)]
+    last_callbacks = [button.callback_data for button in _buttons(last_page)]
+
+    assert "store:page:1" in first_callbacks
+    assert "store:page:0" in last_callbacks
+    assert "Página" not in bot.store_text(0)
+    assert "Página" not in bot.store_text(1)
 
 
 def test_store_item_shows_both_payment_choices(monkeypatch, tmp_path):

@@ -115,7 +115,7 @@ class TelegramCommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("💬 Soporte", labels)
         self.assertIn("📊 Mi cuota", labels)
         self.assertIn("🏆 Usuarios top", labels)
-        self.assertIn("ℹ️ ToDus S3", labels)
+        self.assertIn("👤 Perfil", labels)
         self.assertFalse(any(button.url for button in buttons))
         self.assertEqual(buttons[0].style, "success")
         self.assertIn("app:pair", [button.callback_data for button in buttons])

@@ -3186,7 +3186,7 @@ def main_keyboard(user_id: int | None = None) -> InlineKeyboardMarkup:
     ])
 
     service_button = InlineKeyboardButton(
-        "ℹ️ ToDus S3", callback_data="service_info", style="primary"
+        "👤 Perfil", callback_data="service_info", style="primary"
     )
     if user_id is not None and is_admin(user_id):
         rows.append([
@@ -3314,25 +3314,8 @@ def data_package_confirmation_keyboard(package_key: str) -> InlineKeyboardMarkup
 
 
 def store_text(page: int = 0) -> str:
-    items = store_catalog()
-    per_page = 7
-    page_count = max(1, (len(items) + per_page - 1) // per_page)
-    page = min(max(0, int(page)), page_count - 1)
-    selected = items[page * per_page:(page + 1) * per_page]
-    lines = ["Planes Premium y archivos en un solo catálogo.",
-             "Elige un producto para ver las opciones.", ""]
-    for item in selected:
-        title = html.escape(str(item.get("title", "Producto"))[:80], quote=False)
-        price_cup = int(item.get("price_cup", 0) or 0)
-        referral = int(item.get("referral_price", 0) or 0)
-        costs = [f"{price_cup} CUP" if price_cup else "Pago en CUP no disponible"]
-        if referral:
-            costs.append(f"{referral}$ de saldo")
-        lines.append(f"• {title} · {' / '.join(costs)}")
-    lines += ["", f"Página {page + 1}/{page_count}",
-              "El canje con saldo se entrega al instante.",
-              "Los pagos en CUP requieren comprobante."]
-    return f"{card('🛍️ tienda', lines)}\n\n{BOT_FOOTER}"
+    """Mantiene un encabezado limpio; productos y precios están en los botones."""
+    return card("🛍️ tienda", [])
 
 
 def store_keyboard(user_id: int, page: int = 0) -> InlineKeyboardMarkup:
@@ -5339,6 +5322,32 @@ def welcome_text(user_id: int, user_name: str, username: str | None = None) -> s
             .replace(username_marker, safe_username))
 
 
+def profile_text(user_id: int, user_name: str, username: str | None = None) -> str:
+    """Tarjeta de cuenta personal para el botón Perfil."""
+    safe_name = html.escape(sc((user_name or "Usuario")[:80]), quote=False)
+    safe_username = html.escape(sc(f"@{username}" if username else "Sin usuario público"), quote=False)
+    users = _load_json(USERS_DATA_FILE).get("users", {})
+    referrals = 0
+    if isinstance(users, dict):
+        for account in users.values():
+            if isinstance(account, dict):
+                try:
+                    referrals += int(account.get("referred_by", 0) or 0) == int(user_id)
+                except (TypeError, ValueError):
+                    continue
+    lines = [
+        f"👤 Nombre: {safe_name}",
+        f"🔗 Usuario: {safe_username}",
+        f"🆔 ID: {{mono:{int(user_id)}}}",
+        "",
+        *_active_plan_summary_lines(user_id),
+        "",
+        f"💰 Saldo de referidos: {get_user_balance(user_id)}$",
+        f"👥 Referidos: {referrals}",
+    ]
+    return card("👤 Mi perfil", lines)
+
+
 async def send_welcome_message(message, user_id: int, user_name: str, username: str | None,
                                reply_markup: InlineKeyboardMarkup, extra_text: str = "") -> None:
     """Muestra solo la foto de marca con los botones del bot."""
@@ -5377,18 +5386,18 @@ async def edit_welcome_message(message, user_id: int, user_name: str, username: 
 
 async def send_service_info_message(message, user_id: int, user_name: str,
                                     username: str | None) -> None:
-    """Muestra solo la foto de marca y conserva los botones."""
+    """Muestra la tarjeta de Perfil y conserva el menú principal."""
     markup = main_keyboard(user_id)
-    if WELCOME_IMAGE_PATH.is_file() and hasattr(message, "reply_photo"):
-        with WELCOME_IMAGE_PATH.open("rb") as photo:
-            await message.reply_photo(photo=photo, reply_markup=markup)
+    text = profile_text(user_id, user_name, username)
+    if hasattr(message, "reply_text"):
+        await message.reply_text(text, reply_markup=markup)
         if hasattr(message, "delete"):
             try:
                 await message.delete()
             except Exception:
                 pass
         return
-    await message.edit_text(welcome_text(user_id, user_name, username), reply_markup=markup)
+    await message.edit_text(text, reply_markup=markup)
 
 
 async def edit_query_message_text(message, text: str, **kwargs):
@@ -6842,7 +6851,7 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     if query.data == "service_info":
         await edit_query_message_text(
             query.message,
-            welcome_text(
+            profile_text(
                 user.id,
                 getattr(user, "full_name", "") or getattr(user, "first_name", ""),
                 getattr(user, "username", None),

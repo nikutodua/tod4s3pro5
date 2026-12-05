@@ -56,6 +56,28 @@ def test_welcome_places_free_plan_and_consumption_before_identity_and_escapes_ht
     assert "<code>123</code>" in text
 
 
+def test_profile_card_shows_account_details_and_main_menu_button(monkeypatch, tmp_path):
+    _use_temp_storage(monkeypatch, tmp_path)
+    user_id = 456
+    _save_plan_and_usage(user_id, "free", GIB // 4)
+    bot._save_json(bot.USERS_DATA_FILE, {"users": {
+        str(user_id): {"balance": 25},
+        "789": {"referred_by": user_id},
+    }})
+
+    text = bot.profile_text(user_id, "Ana Gómez", "ana")
+    buttons = [button for row in bot.main_keyboard(user_id).inline_keyboard for button in row]
+
+    assert "Ana Gómez" in text
+    assert "@ana" in text
+    assert "<code>456</code>" in text
+    assert "Plan activo" in text
+    assert "Consumo gratis (24 h)" in text
+    assert "25$" in text
+    assert "Referidos: 1" in text
+    assert any(button.text == "👤 Perfil" and button.callback_data == "service_info" for button in buttons)
+
+
 def test_premium_plan_screen_reports_unlimited_usage_and_keeps_offers_and_packages(
     monkeypatch, tmp_path
 ):
