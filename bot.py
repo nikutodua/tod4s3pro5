@@ -4168,9 +4168,11 @@ def get_user_todus_number(user_id: int) -> str:
     return ""
 
 
-def set_user_todus_number(user_id: int, number: str) -> None:
+def set_user_todus_number(user_id: int, number: str) -> bool:
     try:
         number = _normalize_todus_number(number)
+        if not re.fullmatch(r"53\d{8}", number):
+            return False
         data = _load_json(TODUS_USERS_FILE)
         data[str(user_id)] = {
             "number": number,
@@ -4189,8 +4191,10 @@ def set_user_todus_number(user_id: int, number: str) -> None:
         users[str(user_id)] = entry
         users_data["users"] = users
         _save_json(USERS_DATA_FILE, users_data)
+        return True
     except Exception:
         log.error("Error guardando número ToDus de %s", user_id, exc_info=True)
+        return False
 
 
 def record_todus_sent_message(target_number: str, message_id: str,
@@ -8492,6 +8496,43 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
 
     text = (message.text or "").strip()
 
+    # Aceptar el teléfono aunque el usuario haya respondido directamente al
+    # mensaje de instrucciones sin pulsar el botón inline que activa el estado.
+    phone_candidate = re.sub(r"[\s()+.-]", "", text)
+    normalized_phone = _normalize_todus_number(text)
+    waiting_for_todus = bool(context.user_data.get("awaiting_todus_number"))
+    is_todus_phone = bool(re.fullmatch(r"(?:\d{8}|53\d{8})", phone_candidate))
+    if waiting_for_todus or is_todus_phone:
+        if not re.fullmatch(r"53\d{8}", normalized_phone):
+            await message.reply_text(card("❌ número inválido", [
+                "Envía un número cubano válido.",
+                "Ejemplo: 5358449084",
+            ]), reply_markup=todus_registration_keyboard())
+            return
+        try:
+            saved = set_user_todus_number(user.id, normalized_phone)
+        except Exception:
+            log.exception("Fallo inesperado registrando número ToDus de %s", user.id)
+            saved = False
+        if not saved:
+            await message.reply_text(card("⚠️ no se pudo guardar", [
+                "No pude guardar el número ahora.",
+                "Inténtalo otra vez en unos minutos.",
+            ]), reply_markup=todus_registration_keyboard())
+            return
+        context.user_data.pop("awaiting_todus_number", None)
+        try:
+            schedule_data_backup(context.application, "registro de número ToDus")
+        except Exception:
+            log.exception("No se pudo programar respaldo del número ToDus de %s", user.id)
+        await message.reply_text(card("✅ número todus guardado", [
+            f"Número: {{mono:{normalized_phone}}}",
+            "",
+            "Ahora envía el archivo o enlace",
+            "y se entregará en tu chat de ToDus.",
+        ]), reply_markup=home_keyboard())
+        return
+
     admin_state = context.user_data.get("admin_state")
     pending_order = store_open_order_for_user(user.id)
     if (pending_order and pending_order.get("status") == "awaiting_receipt"
@@ -8775,7 +8816,6 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             return
 
         if step == "apk_survey_options":
-            import re
             options = [item.strip() for item in re.split(r"[,;\n]+", text) if item.strip()]
             if not 2 <= len(options) <= 8 or len(set(options)) != len(options) or any(len(item) > 120 for item in options):
                 await message.reply_text(sc("Necesito entre 2 y 8 opciones diferentes. Sepáralas por comas, saltos de línea o punto y coma; cada una puede tener hasta 120 caracteres."), reply_markup=apk_announcement_cancel_keyboard())
@@ -9189,25 +9229,6 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
                 reply_markup=admin_payment_method_keyboard(),
             )
             return
-
-    if context.user_data.get("awaiting_todus_number"):
-        number = _normalize_todus_number(text)
-        if not re.fullmatch(r"53\d{8}", number):
-            await message.reply_text(card("❌ número inválido", [
-                "Envía un número cubano válido.",
-                "Ejemplo: 5358449084",
-            ]), reply_markup=todus_registration_keyboard())
-            return
-        set_user_todus_number(user.id, number)
-        context.user_data.pop("awaiting_todus_number", None)
-        schedule_data_backup(context.application, "registro de número ToDus")
-        await message.reply_text(card("✅ número todus guardado", [
-            f"Número: {{mono:{number}}}",
-            "",
-            "Ahora envía el archivo o enlace",
-            "y se entregará en tu chat de ToDus.",
-        ]), reply_markup=home_keyboard())
-        return
 
     if context.user_data.get("awaiting_support"):
         owner_id = parse_owner_id()
