@@ -14,9 +14,9 @@ Un administrador del bot, desde el chat privado, utiliza:
 /crear_ia usuario contraseña
 ```
 
-El nombre de usuario debe tener 3–32 caracteres (letras ASCII, números, punto, guion o guion bajo); la contraseña debe tener al menos 10 caracteres. El bot intenta borrar el mensaje de comando antes de crear la cuenta y no la crea si no puede borrarlo. No envía ni repite la contraseña en su respuesta. Ejecutar `/crear_ia` otra vez con el mismo usuario reemplaza la contraseña y revoca sus sesiones.
+El nombre de usuario debe tener 3–32 caracteres (letras ASCII, números, punto, guion o guion bajo); la contraseña admite desde 6 caracteres y no tiene un máximo propio de la aplicación. El bot intenta borrar el mensaje de comando antes de crear la cuenta y no la crea si no puede borrarlo. No envía ni repite la contraseña en su respuesta. Ejecutar `/crear_ia` otra vez con el mismo usuario reemplaza la contraseña y revoca sus sesiones.
 
-La APK también muestra **Crear cuenta** en la pantalla de acceso. La solicitud guarda solo un verificador PBKDF2 y queda pendiente hasta que un administrador la apruebe en `Panel de administración → AiTod4S3 → Solicitudes pendientes`. El dispositivo que envía la solicitud queda vinculado al aprobarla; también se puede rechazar desde ese panel.
+La página web permite **Crear cuenta** y la activa inmediatamente, sin aprobación del administrador. Al terminar el registro, el usuario inicia sesión automáticamente y puede usar el chat. La APK conserva su flujo actual: las nuevas solicitudes guardan solo un verificador PBKDF2 y quedan pendientes hasta que un administrador las apruebe en `Panel de administración → AiTod4S3 → Solicitudes pendientes`. El dispositivo Android que envía la solicitud queda vinculado al aprobarla; también se puede rechazar desde ese panel.
 
 Para desactivar una cuenta y revocar sus sesiones:
 

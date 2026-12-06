@@ -57,6 +57,7 @@ _AI_ACCOUNT_RATE_LOCK = Lock()
 _AI_ACCOUNT_REQUESTS: dict[str, list[float]] = {}
 _AI_ACCOUNT_DAILY_REQUESTS: dict[str, list[float]] = {}
 _AI_LOGIN_ATTEMPTS: dict[str, list[float]] = {}
+_AI_REGISTER_ATTEMPTS: dict[str, list[float]] = {}
 
 
 class _AIClientStreamDisconnected(Exception):
@@ -1357,6 +1358,15 @@ class StoreHandler(SimpleHTTPRequestHandler):
             username, password = body.get("username"), body.get("password")
             device_id = body.get("device_id")
             platform = str(body.get("platform", "android")).strip().lower()
+            client = self.client_address[0] if self.client_address else "unknown"
+            now = time.monotonic()
+            with _AI_ACCOUNT_RATE_LOCK:
+                attempts = [t for t in _AI_REGISTER_ATTEMPTS.get(client, []) if now-t < 300]
+                if len(attempts) >= 10:
+                    self._json_response({"ok": False, "error": "register_rate_limited"}, 429)
+                    return
+                attempts.append(now)
+                _AI_REGISTER_ATTEMPTS[client] = attempts
             if not isinstance(device_id, str) or not re.fullmatch(r"[a-fA-F0-9]{16}", device_id):
                 self._json_response({"ok": False, "error": "invalid_device"}, 400)
                 return
@@ -1364,6 +1374,14 @@ class StoreHandler(SimpleHTTPRequestHandler):
                 self._json_response({"ok": False, "error": "invalid_platform"}, 400)
                 return
             try:
+                if platform == "web":
+                    token_value, expires = ai_auth.register_web_account(
+                        username, password, device_id,
+                    )
+                    self._json_response({
+                        "ok": True, "token": token_value, "expires_at": expires,
+                    }, 201)
+                    return
                 ai_auth.request_account(username, password, device_id, platform)
             except ValueError as exc:
                 reason = str(exc)
