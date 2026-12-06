@@ -413,29 +413,20 @@ class RequestedFeatureTests(unittest.TestCase):
         self.assertIn("dp(20), dp(22), dp(20), dp(26)", page)
         self.assertIn("subtitleText.setTextSize(13)", page)
 
-    def test_web_premium_hides_admins_in_plan_cards_and_offers_a_direct_chat_picker(self):
+    def test_web_homepage_is_the_ai_chat_and_not_the_old_storefront(self):
         root = Path(__file__).resolve().parents[1]
-        html = (root / "web/index.html").read_text()
-        css = (root / "web/styles.css").read_text()
-        script = (root / "web/app.js").read_text()
-        footer = html.split("<footer", 1)[1].split("</footer>", 1)[0]
-        plan_cards = html.split('<section id="planes"', 1)[1].split("</section>", 1)[0]
-        self.assertNotIn('class="plan-sellers"', html)
-        self.assertNotIn("Vendedores", html)
-        self.assertNotIn("@Niku_Blade", plan_cards)
-        self.assertNotIn("@fefefelix", plan_cards)
-        self.assertIn('id="administradores"', html)
-        self.assertIn('name="admin"', html)
-        self.assertIn("data-open-admin-picker", html)
-        self.assertIn("new FormData(form).get('admin')", script)
-        self.assertIn("openTelegramForHandle(String(handle), message)", script)
-        self.assertIn(".admin-picker", css)
-        self.assertNotIn(".plan-sellers", css)
-        self.assertNotIn('class="request-note"', html)
-        self.assertNotIn("Dudas sobre streams", html)
-        self.assertNotIn("@Niku_Blade", footer)
-        self.assertNotIn("@fefefelix", footer)
-        self.assertIn("Elige un administrador", html)
+        html = (root / "web/index.html").read_text(encoding="utf-8")
+        css = (root / "web/styles.css").read_text(encoding="utf-8")
+        script = (root / "web/app.js").read_text(encoding="utf-8")
+        self.assertIn('id="chatForm"', html)
+        self.assertIn('id="conversationList"', html)
+        self.assertIn('id="authSwitch"', html)
+        self.assertNotIn('<section id="planes"', html)
+        self.assertNotIn("Tienda", html)
+        self.assertNotIn("ToDus S3", html)
+        self.assertIn("/api/ai/chat", script)
+        self.assertIn("X-Ai-Platform", script)
+        self.assertIn("#101010", css)
 
     def test_android_hides_account_menu_during_first_todus_registration(self):
         source = (Path(__file__).resolve().parents[1]

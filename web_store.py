@@ -882,7 +882,9 @@ def _validated_ai_attachments(body: dict) -> list[dict[str, str]] | None:
     return result
 
 
-def _dispatch_ai_account_chat(token: str, body: dict, device_id: str) -> tuple[dict, int]:
+def _dispatch_ai_account_chat(
+    token: str, body: dict, device_id: str, platform: str = "android",
+) -> tuple[dict, int]:
     """AiTod4S3 standalone account chat; intentionally independent of app Premium."""
     mode = str(body.get("mode", "fast") or "fast").strip().lower()
     deep_thinking = bool(body.get("deep_thinking")) or mode in {"deep", "think", "thinking"}
@@ -891,7 +893,7 @@ def _dispatch_ai_account_chat(token: str, body: dict, device_id: str) -> tuple[d
     if attachments is None:
         return {"ok": False, "error": "invalid_attachments"}, 400
     try:
-        username = ai_auth.resolve_session(token, device_id)
+        username = ai_auth.resolve_session(token, device_id, platform)
     except RuntimeError:
         return {"ok": False, "error": "auth_service_unavailable"}, 503
     if not username:
@@ -938,15 +940,21 @@ def _dispatch_ai_account_chat(token: str, body: dict, device_id: str) -> tuple[d
             if oldest != username:
                 _AI_ACCOUNT_REQUESTS.pop(oldest, None)
                 _AI_ACCOUNT_DAILY_REQUESTS.pop(oldest, None)
+    identity = (
+        "Eres un asistente de inteligencia artificial general, independiente de marcas y servicios de descargas. "
+        if platform == "web" else
+        "Eres AiTod4S3, un asistente general experto, claro y preciso. "
+    )
     system = (
-        "Eres AiTod4S3, un asistente general experto, claro y preciso. Responde en el idioma del usuario. "
+        identity + "Responde en el idioma del usuario. "
         "Sé directo y honesto; no inventes datos. Nunca solicites contraseñas, códigos, PIN, tokens ni datos de pago. "
         "No afirmes tener acceso al teléfono, cuentas ni información en tiempo real. "
         + ("Razona con más profundidad antes de responder. " if deep_thinking else "Responde de forma directa y ágil. ")
         + ("Si hay fuentes disponibles, cita enlaces relevantes. " if web_search else "")
     )
     api_key = os.getenv("IASINCENSURA", "").strip()
-    if not api_key.startswith("sk-notrack-") or len(api_key) < 24 or any(c.isspace() for c in api_key):
+    if (platform == "web" or not api_key.startswith("sk-notrack-")
+            or len(api_key) < 24 or any(c.isspace() for c in api_key)):
         try:
             answer = _notrack_web_chat("\n\n".join(
                 f"{item['role'].upper()}: {item['content']}"
@@ -1348,11 +1356,15 @@ class StoreHandler(SimpleHTTPRequestHandler):
         if parsed.path == "/api/ai/register":
             username, password = body.get("username"), body.get("password")
             device_id = body.get("device_id")
+            platform = str(body.get("platform", "android")).strip().lower()
             if not isinstance(device_id, str) or not re.fullmatch(r"[a-fA-F0-9]{16}", device_id):
                 self._json_response({"ok": False, "error": "invalid_device"}, 400)
                 return
+            if platform not in {"android", "web"}:
+                self._json_response({"ok": False, "error": "invalid_platform"}, 400)
+                return
             try:
-                ai_auth.request_account(username, password, device_id)
+                ai_auth.request_account(username, password, device_id, platform)
             except ValueError as exc:
                 reason = str(exc)
                 status = 409 if reason in {"account_exists", "request_exists"} else 400
@@ -1366,8 +1378,12 @@ class StoreHandler(SimpleHTTPRequestHandler):
         if parsed.path == "/api/ai/login":
             username, password = body.get("username"), body.get("password")
             device_id = body.get("device_id")
+            platform = str(body.get("platform", "android")).strip().lower()
             if not isinstance(device_id, str) or not re.fullmatch(r"[a-fA-F0-9]{16}", device_id):
                 self._json_response({"ok": False, "error": "invalid_device"}, 400)
+                return
+            if platform not in {"android", "web"}:
+                self._json_response({"ok": False, "error": "invalid_platform"}, 400)
                 return
             client = self.client_address[0] if self.client_address else "unknown"
             now = time.monotonic()
@@ -1381,10 +1397,10 @@ class StoreHandler(SimpleHTTPRequestHandler):
             try:
                 valid = ai_auth.authenticate(username, password)
                 if valid:
-                    if not ai_auth.bind_or_check_device(str(username).strip(), device_id):
+                    if not ai_auth.bind_or_check_device(str(username).strip(), device_id, platform):
                         self._json_response({"ok": False, "error": "device_in_use"}, 409)
                         return
-                    token_value, expires = ai_auth.issue_session(str(username).strip(), device_id)
+                    token_value, expires = ai_auth.issue_session(str(username).strip(), device_id, platform)
                 else:
                     token_value, expires = "", 0
             except (RuntimeError, OSError):
@@ -1443,7 +1459,11 @@ class StoreHandler(SimpleHTTPRequestHandler):
             return
         if parsed.path == "/api/ai/chat":
             device_id = self.headers.get("X-Ai-Device-Id", "")
-            payload, status = _dispatch_ai_account_chat(token, body, device_id)
+            platform = self.headers.get("X-Ai-Platform", "android").strip().lower()
+            if platform not in {"android", "web"}:
+                self._json_response({"ok": False, "error": "invalid_platform"}, 400)
+                return
+            payload, status = _dispatch_ai_account_chat(token, body, device_id, platform)
             self._json_response(payload, status)
             return
         if parsed.path in {"/api/app/update-decline", "/api/app/device-status"}:
