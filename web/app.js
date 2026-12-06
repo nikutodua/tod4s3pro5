@@ -183,14 +183,14 @@ function setAuthMode(mode) {
   authMode = mode;
   const requesting = mode === 'register';
   $('#authEyebrow').textContent = requesting ? 'CREA TU ESPACIO' : 'BIENVENIDO';
-  $('#authTitle').textContent = requesting ? 'Solicitar acceso' : 'Inicia sesión';
+  $('#authTitle').textContent = requesting ? 'Crear cuenta' : 'Inicia sesión';
   $('#authDescription').textContent = requesting
-    ? 'Envía una solicitud de cuenta. Podrás entrar cuando el administrador la apruebe.'
+    ? 'Crea tu cuenta y empieza a conversar al instante.'
     : 'Entra a tu cuenta para continuar tus conversaciones.';
-  $('#authSubmit').innerHTML = requesting ? 'Enviar solicitud <span>→</span>' : 'Entrar <span>→</span>';
+  $('#authSubmit').innerHTML = requesting ? 'Crear cuenta <span>→</span>' : 'Entrar <span>→</span>';
   $('#passwordInput').autocomplete = requesting ? 'new-password' : 'current-password';
   $('#authSwitchText').textContent = requesting ? '¿Ya tienes una cuenta?' : '¿Aún no tienes una cuenta?';
-  $('#authSwitch').textContent = requesting ? 'Iniciar sesión' : 'Solicitar acceso';
+  $('#authSwitch').textContent = requesting ? 'Iniciar sesión' : 'Crear cuenta';
   $('#authMessage').textContent = '';
   $('#authMessage').classList.remove('success');
 }
@@ -199,12 +199,13 @@ function friendlyError(code) {
   const errors = {
     invalid_credentials: 'Usuario o contraseña incorrectos.',
     invalid_username: 'El usuario debe tener entre 3 y 32 caracteres válidos.',
-    invalid_password: 'La contraseña debe tener al menos 10 caracteres.',
+    invalid_password: 'La contraseña debe tener al menos 6 caracteres.',
     invalid_device: 'No se pudo identificar este navegador. Actualiza e inténtalo de nuevo.',
     invalid_platform: 'No se pudo validar este acceso web.',
     device_in_use: 'Esta cuenta ya está vinculada a otro navegador. Contacta al administrador para restablecer el acceso web.',
     account_exists: 'Ese usuario ya tiene una cuenta activa. Prueba iniciar sesión.',
-    request_exists: 'Ya existe una solicitud pendiente para ese usuario.',
+    request_exists: 'Ese usuario tiene una solicitud pendiente de Android. Elige otro nombre o contacta al administrador.',
+    register_rate_limited: 'Has intentado crear varias cuentas. Espera unos minutos e inténtalo otra vez.',
     login_rate_limited: 'Demasiados intentos. Espera unos minutos antes de volver a probar.',
     auth_service_unavailable: 'El servicio de cuentas no está disponible ahora. Inténtalo más tarde.',
     unauthorized: 'Tu sesión terminó. Inicia sesión de nuevo.',
@@ -249,15 +250,6 @@ async function handleAuth(event) {
       isRegister ? '/api/ai/register' : '/api/ai/login',
       { username, password, device_id: browserDeviceId(), platform: 'web' },
     );
-    if (isRegister && response.status === 202 && payload.pending) {
-      message.classList.add('success');
-      message.textContent = 'Solicitud enviada. Espera la aprobación del administrador.';
-      $('#passwordInput').value = '';
-      setAuthMode('login');
-      message.classList.add('success');
-      message.textContent = 'Solicitud enviada. Espera la aprobación del administrador.';
-      return;
-    }
     if (!response.ok || !payload.ok || !payload.token) {
       message.classList.remove('success');
       message.textContent = friendlyError(payload.error);
@@ -268,14 +260,14 @@ async function handleAuth(event) {
     authDialog.close();
     updateAccountUi();
     loadConversations();
-    showToast('Sesión iniciada. ¡Empecemos!');
+    showToast(isRegister ? 'Cuenta creada. ¡Empecemos!' : 'Sesión iniciada. ¡Empecemos!');
     promptInput.focus();
   } catch {
     message.classList.remove('success');
     message.textContent = 'No se pudo conectar con el servidor. Comprueba tu conexión.';
   } finally {
     button.disabled = false;
-    button.innerHTML = authMode === 'register' ? 'Enviar solicitud <span>→</span>' : 'Entrar <span>→</span>';
+    button.innerHTML = authMode === 'register' ? 'Crear cuenta <span>→</span>' : 'Entrar <span>→</span>';
   }
 }
 

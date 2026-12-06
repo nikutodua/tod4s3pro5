@@ -127,3 +127,51 @@ def test_one_account_can_use_android_and_web_with_separate_device_bindings(monke
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
+
+
+def test_web_registration_creates_an_active_account_without_admin_approval(monkeypatch, tmp_path):
+    ai_auth.configure_storage(tmp_path / "accounts.json")
+    monkeypatch.setattr(web_store, "_AI_REGISTER_ATTEMPTS", {})
+    monkeypatch.setattr(web_store, "_AI_LOGIN_ATTEMPTS", {})
+    device_id = "0123456789abcdef"
+    server, thread = _server()
+    try:
+        status, payload = _post(server, "/api/ai/register", {
+            "username": "instantanea", "password": "123456",
+            "device_id": device_id, "platform": "web",
+        })
+        assert status == 201 and payload["ok"]
+        assert payload["token"]
+        assert ai_auth.resolve_session(payload["token"], device_id, "web") == "instantanea"
+        assert ai_auth.pending_accounts() == []
+
+        status, login = _post(server, "/api/ai/login", {
+            "username": "instantanea", "password": "123456",
+            "device_id": device_id, "platform": "web",
+        })
+        assert status == 200 and login["ok"]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_android_registration_still_waits_for_admin_approval(monkeypatch, tmp_path):
+    ai_auth.configure_storage(tmp_path / "accounts.json")
+    monkeypatch.setattr(web_store, "_AI_REGISTER_ATTEMPTS", {})
+    device_id = "fedcba9876543210"
+    server, thread = _server()
+    try:
+        status, payload = _post(server, "/api/ai/register", {
+            "username": "solicitudandroid", "password": "claveandroid2026",
+            "device_id": device_id,
+        })
+        assert status == 202 and payload == {"ok": True, "pending": True}
+        assert not ai_auth.authenticate("solicitudandroid", "claveandroid2026")
+        assert [row["username"] for row in ai_auth.pending_accounts()] == ["solicitudandroid"]
+        assert ai_auth.approve_account_request("solicitudandroid")
+        assert ai_auth.authenticate("solicitudandroid", "claveandroid2026")
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)

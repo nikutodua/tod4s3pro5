@@ -11,7 +11,7 @@
   <meta name="theme-color" content="#101010">
   <title>AI Chat · Asistente</title>
   <link rel="icon" href="/brand-mark.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/styles.css?v=ai-chat-1">
+  <link rel="stylesheet" href="/styles.css?v=ai-chat-2">
 </head>
 <body>
   <div class="app-shell" id="appShell">
@@ -93,14 +93,14 @@
       <label for="usernameInput">Usuario</label>
       <input id="usernameInput" name="username" type="text" autocomplete="username" minlength="3" maxlength="32" required placeholder="Tu nombre de usuario">
       <label for="passwordInput">Contraseña</label>
-      <input id="passwordInput" name="password" type="password" autocomplete="current-password" minlength="10" maxlength="256" required placeholder="Tu contraseña">
+      <input id="passwordInput" name="password" type="password" autocomplete="current-password" minlength="6" required placeholder="Tu contraseña (mínimo 6 caracteres)">
       <button class="auth-submit" id="authSubmit" type="submit">Entrar <span>→</span></button>
       <p class="auth-message" id="authMessage" role="status" aria-live="polite"></p>
-      <p class="auth-switch-copy"><span id="authSwitchText">¿Aún no tienes una cuenta?</span> <button id="authSwitch" type="button">Solicitar acceso</button></p>
-      <p class="auth-footnote">Las solicitudes nuevas requieren aprobación del administrador.</p>
+      <p class="auth-switch-copy"><span id="authSwitchText">¿Aún no tienes una cuenta?</span> <button id="authSwitch" type="button">Crear cuenta</button></p>
+      <p class="auth-footnote">La cuenta web queda activa al crearla.</p>
     </form>
   </dialog>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
-  <script src="/app.js?v=ai-chat-1" defer></script>
+  <script src="/app.js?v=ai-chat-2" defer></script>
 </body>
 </html>

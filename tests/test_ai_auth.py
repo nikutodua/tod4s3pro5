@@ -73,7 +73,10 @@ def test_releasing_one_platform_preserves_the_other_platform_session(tmp_path):
 
 def test_credentials_are_validated(tmp_path):
     ai_auth.configure_storage(tmp_path / "accounts.json")
+    assert ai_auth.validate_credentials("usuario", "123456") == ("usuario", "123456")
+    long_password = "L" * 1024
+    assert ai_auth.validate_credentials("usuario", long_password) == ("usuario", long_password)
     with pytest.raises(ValueError):
         ai_auth.create_or_update_account("bad user", "UnaClaveSegura2026")
     with pytest.raises(ValueError):
-        ai_auth.create_or_update_account("usuario", "corta")
+        ai_auth.create_or_update_account("usuario", "12345")

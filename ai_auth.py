@@ -36,7 +36,7 @@ def validate_credentials(username: object, password: object) -> tuple[str, str]:
     username = username.strip()
     if not _USERNAME_RE.fullmatch(username):
         raise ValueError("invalid_username")
-    if len(password) < 10 or len(password) > 256 or any(ord(c) < 32 for c in password):
+    if len(password) < 6 or any(ord(c) < 32 for c in password):
         raise ValueError("invalid_password")
     return username, password
 
@@ -131,6 +131,43 @@ def request_account(username: object, password: object, device_id: object, platf
             "requested_at": int(time.time()),
         }
         _save(data)
+
+
+def register_web_account(username: object, password: object, device_id: object) -> tuple[str, int]:
+    """Create an active web-only account and its first session atomically."""
+    username, password = validate_credentials(username, password)
+    device_hash = _device_digest(device_id)
+    if device_hash is None:
+        raise ValueError("invalid_device")
+
+    salt = secrets.token_bytes(16)
+    verifier = _password_hash(password, salt)
+    token = secrets.token_urlsafe(32)
+    token_digest = hashlib.sha256(token.encode("ascii")).hexdigest()
+    now = int(time.time())
+    expires = now + _TOKEN_TTL_SECONDS
+    with _LOCK:
+        data = _load()
+        existing = data["users"].get(username)
+        if isinstance(existing, dict):
+            raise ValueError("account_exists")
+        pending = data.setdefault("pending", {})
+        if not isinstance(pending, dict):
+            raise RuntimeError("ai_account_storage_unavailable")
+        if username in pending:
+            raise ValueError("request_exists")
+        data["users"][username] = {
+            "salt": salt.hex(), "password_hash": verifier.hex(),
+            "iterations": _ITERATIONS, "active": True,
+            "web_device_hash": device_hash, "updated_at": now,
+        }
+        sessions = data["sessions"]
+        sessions[token_digest] = {
+            "username": username, "device_hash": device_hash,
+            "platform": "web", "expires_at": expires,
+        }
+        _save(data)
+    return token, expires
 
 
 def pending_accounts() -> list[dict[str, object]]:
