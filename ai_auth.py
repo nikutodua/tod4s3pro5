@@ -93,8 +93,10 @@ def create_or_update_account(username: object, password: object) -> None:
             "iterations": _ITERATIONS, "active": True,
             "updated_at": int(time.time()),
         }
-        if isinstance(previous, dict) and previous.get("device_hash"):
-            row["device_hash"] = previous["device_hash"]
+        if isinstance(previous, dict):
+            for field in ("device_hash", "web_device_hash"):
+                if previous.get(field):
+                    row[field] = previous[field]
         data["users"][username] = row
         pending = data.setdefault("pending", {})
         if isinstance(pending, dict):
@@ -104,11 +106,12 @@ def create_or_update_account(username: object, password: object) -> None:
         _save(data)
 
 
-def request_account(username: object, password: object, device_id: object) -> None:
+def request_account(username: object, password: object, device_id: object, platform: str = "android") -> None:
     """Store a password verifier pending administrator approval."""
     username, password = validate_credentials(username, password)
     device_hash = _device_digest(device_id)
-    if device_hash is None:
+    field = _platform_device_field(platform)
+    if device_hash is None or field is None:
         raise ValueError("invalid_device")
     salt = secrets.token_bytes(16)
     verifier = _password_hash(password, salt)
@@ -124,7 +127,7 @@ def request_account(username: object, password: object, device_id: object) -> No
             raise ValueError("request_exists")
         pending[username] = {
             "salt": salt.hex(), "password_hash": verifier.hex(),
-            "iterations": _ITERATIONS, "device_hash": device_hash,
+            "iterations": _ITERATIONS, "device_hash": device_hash, "platform": platform,
             "requested_at": int(time.time()),
         }
         _save(data)
@@ -155,10 +158,13 @@ def approve_account_request(username: object) -> bool:
         row = pending.get(username) if isinstance(pending, dict) else None
         if not isinstance(row, dict):
             return False
+        field = _platform_device_field(row.get("platform", "android"))
+        if field is None:
+            return False
         data["users"][username] = {
             "salt": row["salt"], "password_hash": row["password_hash"],
             "iterations": row["iterations"], "active": True,
-            "device_hash": row["device_hash"], "updated_at": int(time.time()),
+            field: row["device_hash"], "updated_at": int(time.time()),
         }
         pending.pop(username, None)
         data["sessions"] = {key: item for key, item in data["sessions"].items() if item.get("username") != username}
@@ -191,6 +197,7 @@ def deactivate_account(username: object) -> bool:
             return False
         row["active"] = False
         row.pop("device_hash", None)
+        row.pop("web_device_hash", None)
         row["updated_at"] = int(time.time())
         pending = data.setdefault("pending", {})
         if isinstance(pending, dict):
@@ -234,28 +241,38 @@ def _device_digest(device_id: object) -> str | None:
     return hashlib.sha256(device_id.lower().encode("ascii")).hexdigest()
 
 
-def bind_or_check_device(username: str, device_id: object) -> bool:
-    """Bind the account on first login, then permit only that Android ID."""
+def _platform_device_field(platform: object = "android") -> str | None:
+    if platform == "android":
+        return "device_hash"
+    if platform == "web":
+        return "web_device_hash"
+    return None
+
+
+def bind_or_check_device(username: str, device_id: object, platform: str = "android") -> bool:
+    """Bind one Android and one browser identity independently per account."""
     digest = _device_digest(device_id)
-    if digest is None:
+    field = _platform_device_field(platform)
+    if digest is None or field is None:
         return False
     with _LOCK:
         data = _load()
         account = data["users"].get(username)
         if not isinstance(account, dict) or not account.get("active"):
             return False
-        existing = account.get("device_hash")
+        existing = account.get(field)
         if existing:
             return hmac.compare_digest(str(existing), digest)
-        account["device_hash"] = digest
+        account[field] = digest
         account["updated_at"] = int(time.time())
         _save(data)
         return True
 
 
-def release_account_device(username: object) -> bool:
-    """Owner/admin recovery: unbind the Android and revoke every session."""
-    if not isinstance(username, str):
+def release_account_device(username: object, platform: str = "android") -> bool:
+    """Unbind one channel and revoke only its sessions (Android by default)."""
+    field = _platform_device_field(platform)
+    if not isinstance(username, str) or field is None:
         return False
     username = username.strip()
     with _LOCK:
@@ -263,15 +280,24 @@ def release_account_device(username: object) -> bool:
         account = data["users"].get(username)
         if not isinstance(account, dict) or not account.get("active"):
             return False
-        was_bound = bool(account.pop("device_hash", None))
-        data["sessions"] = {key: row for key, row in data["sessions"].items() if row.get("username") != username}
-        if was_bound:
+        was_bound = bool(account.pop(field, None))
+        original_sessions = data["sessions"]
+        data["sessions"] = {
+            key: row for key, row in original_sessions.items()
+            if not (
+                isinstance(row, dict)
+                and row.get("username") == username
+                and row.get("platform", "android") == platform
+            )
+        }
+        changed = was_bound or len(data["sessions"]) != len(original_sessions)
+        if changed:
             account["updated_at"] = int(time.time())
             _save(data)
-        return was_bound
+        return changed
 
 
-def issue_session(username: str, device_id: object) -> tuple[str, int]:
+def issue_session(username: str, device_id: object, platform: str = "android") -> tuple[str, int]:
     token = secrets.token_urlsafe(32)
     digest = hashlib.sha256(token.encode("ascii")).hexdigest()
     now = int(time.time())
@@ -280,25 +306,31 @@ def issue_session(username: str, device_id: object) -> tuple[str, int]:
         data = _load()
         account = data["users"].get(username)
         digest_device = _device_digest(device_id)
+        field = _platform_device_field(platform)
         if not isinstance(account, dict) or not account.get("active"):
             raise ValueError("account_disabled")
-        if digest_device is None or not account.get("device_hash") or not hmac.compare_digest(str(account["device_hash"]), digest_device):
+        if (field is None or digest_device is None or not account.get(field)
+                or not hmac.compare_digest(str(account[field]), digest_device)):
             raise ValueError("device_mismatch")
         data["sessions"] = {
             key: row for key, row in data["sessions"].items()
             if isinstance(row, dict) and int(row.get("expires_at", 0)) > now
         }
-        data["sessions"][digest] = {"username": username, "device_hash": digest_device, "expires_at": expires}
+        data["sessions"][digest] = {
+            "username": username, "device_hash": digest_device,
+            "platform": platform, "expires_at": expires,
+        }
         _save(data)
     return token, expires
 
 
-def resolve_session(token: object, device_id: object) -> str | None:
+def resolve_session(token: object, device_id: object, platform: str = "android") -> str | None:
     if not isinstance(token, str) or not 20 <= len(token) <= 256:
         return None
     digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
     device_digest = _device_digest(device_id)
-    if device_digest is None:
+    field = _platform_device_field(platform)
+    if device_digest is None or field is None:
         return None
     now = int(time.time())
     with _LOCK:
@@ -312,7 +344,7 @@ def resolve_session(token: object, device_id: object) -> str | None:
             return None
         if not hmac.compare_digest(str(session.get("device_hash", "")), device_digest):
             return None
-        if not hmac.compare_digest(str(account.get("device_hash", "")), device_digest):
+        if not hmac.compare_digest(str(account.get(field, "")), device_digest):
             return None
         return str(username)
 

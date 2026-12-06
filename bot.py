@@ -6318,17 +6318,32 @@ async def release_ai_device_command(update: Update, context: ContextTypes.DEFAUL
     except Exception:
         await context.bot.send_message(chat_id=chat.id, text="No pude borrar el comando. El dispositivo no fue liberado.")
         return
-    if len(context.args or []) != 1:
-        await context.bot.send_message(chat_id=chat.id, text="Formato: /liberar_ia usuario (solo en chat privado).")
+    args = context.args or []
+    if len(args) not in {1, 2}:
+        await context.bot.send_message(
+            chat_id=chat.id,
+            text="Formato: /liberar_ia usuario [android|web] (solo en chat privado).",
+        )
+        return
+    platform = args[1].strip().lower() if len(args) == 2 else "android"
+    if platform not in {"android", "web"}:
+        await context.bot.send_message(chat_id=chat.id, text="Canal no válido. Usa android o web.")
         return
     try:
-        changed = ai_auth.release_account_device(context.args[0])
+        changed = ai_auth.release_account_device(args[0], platform)
     except (RuntimeError, OSError):
         await context.bot.send_message(chat_id=chat.id, text="No se pudo liberar el dispositivo AiTod4S3.")
         return
     if changed:
-        schedule_data_backup(context.application, "dispositivo AiTod4S3 liberado")
-    await context.bot.send_message(chat_id=chat.id, text="Dispositivo liberado y sesiones revocadas. El próximo Android que inicie sesión quedará vinculado." if changed else "La cuenta no existe, está desactivada o no tenía un dispositivo vinculado.")
+        schedule_data_backup(context.application, f"vínculo {platform} AiTod4S3 liberado")
+    next_device = "navegador" if platform == "web" else "Android"
+    await context.bot.send_message(
+        chat_id=chat.id,
+        text=(
+            f"Vínculo {platform} liberado y sus sesiones revocadas. El próximo {next_device} que inicie sesión quedará vinculado."
+            if changed else f"La cuenta no existe, está desactivada o no tenía un vínculo {platform}."
+        ),
+    )
 
 
 async def jkadmin_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:

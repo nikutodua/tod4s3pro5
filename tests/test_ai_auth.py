@@ -53,6 +53,24 @@ def test_replacing_or_deactivating_account_revokes_existing_sessions(tmp_path):
     assert not ai_auth.authenticate("nikutest", "OtraClaveSegura2026")
 
 
+def test_releasing_one_platform_preserves_the_other_platform_session(tmp_path):
+    ai_auth.configure_storage(tmp_path / "accounts.json")
+    ai_auth.create_or_update_account("nikutest", "UnaClaveSegura2026")
+    android_device = "0123456789abcdef"
+    web_device = "fedcba9876543210"
+
+    assert ai_auth.bind_or_check_device("nikutest", android_device, "android")
+    assert ai_auth.bind_or_check_device("nikutest", web_device, "web")
+    android_token, _ = ai_auth.issue_session("nikutest", android_device, "android")
+    web_token, _ = ai_auth.issue_session("nikutest", web_device, "web")
+
+    assert ai_auth.release_account_device("nikutest")
+    assert ai_auth.resolve_session(android_token, android_device, "android") is None
+    assert ai_auth.resolve_session(web_token, web_device, "web") == "nikutest"
+    assert ai_auth.release_account_device("nikutest", "web")
+    assert ai_auth.resolve_session(web_token, web_device, "web") is None
+
+
 def test_credentials_are_validated(tmp_path):
     ai_auth.configure_storage(tmp_path / "accounts.json")
     with pytest.raises(ValueError):

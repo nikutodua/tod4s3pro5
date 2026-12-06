@@ -4,7 +4,7 @@
 
 El proyecto ahora tiene un módulo Android independiente, `:ai-app`, con `applicationId` `com.tod4s3.ai`. La app ofrece inicio de sesión propio, conversación local por usuario, dictado en español por micrófono y respuestas habladas mediante el TTS del dispositivo. No incluye ToDus, descargas ni pantallas de Tod4S3 Sync, no usa el emparejamiento de ToDus y no requiere Premium.
 
-La conversación usa `/api/ai/chat`, separado de `/api/app/ai/chat`. Por tanto, el requisito Premium de Tod4S3 Sync permanece intacto y no se aplica a la APK nueva.
+La conversación usa `/api/ai/chat`, separado de `/api/app/ai/chat`. Por tanto, el requisito Premium de Tod4S3 Sync permanece intacto y no se aplica a la APK nueva. La página principal del sitio ofrece ahora un chat web oscuro e independiente, con inicio de sesión y solicitudes de cuenta aprobadas por el administrador.
 
 ## Crear y administrar cuentas
 
@@ -26,19 +26,19 @@ Para desactivar una cuenta y revocar sus sesiones:
 
 Ambos comandos son privados y requieren permisos de administrador del bot. Entrega las credenciales al usuario final por un canal privado; no las publiques en grupos.
 
-Cada cuenta queda vinculada al primer Android que inicia sesión. El backend guarda un hash del Android ID, y cada chat comprueba que el token y el dispositivo coincidan; iniciar sesión desde otro teléfono devuelve `device_in_use`. Si el usuario pierde/cambia el teléfono, un administrador libera el dispositivo anterior en privado:
+Cada cuenta puede vincular un Android y un navegador por separado. El backend guarda hashes distintos (`device_hash` para Android y `web_device_hash` para web); cada chat valida el canal, el token y el identificador correspondiente. Un segundo Android o un segundo navegador devuelve `device_in_use`. El historial del chat web se almacena en el navegador del usuario. Si se pierde un dispositivo, un administrador libera los vínculos en privado:
 
 ```text
-/liberar_ia usuario
+/liberar_ia usuario [android|web]
 ```
 
-Eso revoca sus sesiones y permite que el siguiente Android que inicie sesión quede vinculado. El usuario puede cerrar y volver a abrir sesión en su mismo dispositivo sin perder el vínculo.
+Si se omite el canal, se libera Android; con `web`, solo se libera el navegador. En ambos casos se revocan las sesiones del canal indicado y el siguiente dispositivo de ese canal que inicie sesión queda vinculado. La sesión y el vínculo del otro canal se conservan. El usuario puede cerrar y volver a abrir sesión desde el mismo dispositivo sin perder su vínculo.
 
 ## Almacenamiento y seguridad
 
-Las cuentas se guardan en `AI_ACCOUNTS_FILE`, cuyo valor predeterminado en el bot es `ai_app_accounts.json` dentro de `DATA_DIR` (en Railway debe ser un volumen persistente). Las contraseñas se verifican con PBKDF2-HMAC-SHA256 y sal aleatoria; la contraseña no se almacena en claro. El archivo se escribe atómicamente con permisos restrictivos y se incluye en el respaldo cifrado de Telegram junto con las solicitudes pendientes. Los tokens aleatorios de sesión duran 30 días y se guarda solo su hash; reemplazar o desactivar una cuenta revoca sus sesiones. La vinculación por Android ID impide el uso normal simultáneo desde otro teléfono; no equivale a atestación de hardware y un dispositivo rooteado con herramientas para falsificar identificadores podría evadirla.
+Las cuentas se guardan en `AI_ACCOUNTS_FILE`, cuyo valor predeterminado en el bot es `ai_app_accounts.json` dentro de `DATA_DIR` (en Railway debe ser un volumen persistente). Las contraseñas se verifican con PBKDF2-HMAC-SHA256 y sal aleatoria; la contraseña no se almacena en claro. El archivo se escribe atómicamente con permisos restrictivos y se incluye en el respaldo cifrado de Telegram junto con las solicitudes pendientes. Los tokens aleatorios de sesión duran 30 días y se guarda solo su hash; reemplazar o desactivar una cuenta revoca sus sesiones. Android y web usan vínculos de dispositivo independientes; el historial web se conserva localmente en el navegador.
 
-El chat limita cada cuenta a 8 solicitudes/minuto y 80/día por defecto (`AI_APP_DAILY_LIMIT` puede ajustarse). El endpoint móvil usa HTTPS fijo. Si `IASINCENSURA` está configurada, se usa primero la API principal; si falta o falla, el backend usa automáticamente el chat web de NoTrack como respaldo, sin exponer claves en la APK.
+El chat limita cada cuenta a 8 solicitudes/minuto y 80/día por defecto (`AI_APP_DAILY_LIMIT` puede ajustarse). La interfaz web usa el chat web de NoTrack directamente, sin exponer una clave API al navegador. La APK permanece separada: usa la API configurada y, si falta o falla, el backend intenta NoTrack como respaldo.
 
 ## Compilación
 
