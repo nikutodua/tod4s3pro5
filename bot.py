@@ -7885,7 +7885,7 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             target_id = int(admin_state["target_id"])
             custom_name = str(admin_state.get("custom_name") or "Usuario").strip()
             plan = get_plan_info(plan_key)
-            offer_prices = {15: 250, 20: 300, 30: 500}
+            offer_prices = {5: 100, 15: 250, 20: 300, 30: 500}
             price_cup = offer_prices.get(days) if plan_key == "premium" else None
             lines = [
                 f"Nombre: {custom_name}",
@@ -7928,7 +7928,7 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                     sync_api.revoke_premium_activation(target_id)
             except Exception:
                 log.exception("No se pudo preparar el código Premium del usuario %s", target_id)
-            offer_prices = {15: 250, 20: 300, 30: 500}
+            offer_prices = {5: 100, 15: 250, 20: 300, 30: 500}
             price_cup = offer_prices.get(days) if plan_key == "premium" else None
             record_admin_audit(
                 user.id,
