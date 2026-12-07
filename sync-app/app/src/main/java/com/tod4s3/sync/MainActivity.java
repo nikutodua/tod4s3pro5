@@ -129,13 +129,14 @@ public final class MainActivity extends ComponentActivity {
     private static final String PREF_UI_ACCENT = "ui_accent_v1";
     private static final String PREF_WALLPAPER_URI = "ui_wallpaper_uri_v1";
     private static final String PREF_WALLPAPER_DIM = "ui_wallpaper_dim_v1";
+    // Conservado solo para limpiar instalaciones antiguas; la IA ya no forma parte de la app.
+    private static final String PREF_AI_CHAT_HISTORY = "ai_chat_history_v1";
+    private static final String PREF_AI_VOICE_MODE = "ai_voice_mode_v1";
     private static final String PREF_SPEED_OVERLAY_ENABLED = "speed_overlay_enabled_v1";
     private static final String PREF_UPDATE_MANIFEST_URL = "android_update_manifest_url_v1";
     private static final String PREF_DOWNLOAD_CONCURRENCY = "download_concurrency_v1";
     private static final String PREF_DOWNLOAD_FOLDER = "download_folder_uri_v1";
-    private static final String PREF_AI_CHAT_HISTORY = "ai_chat_history_v1";
-    private static final String PREF_AI_VOICE_MODE = "ai_voice_mode_v1";
-    private static final String PREF_LAST_UPDATE_CHECK = "last_android_update_check_v1";
+            private static final String PREF_LAST_UPDATE_CHECK = "last_android_update_check_v1";
     private static final String PREF_LAST_UPDATE_ATTEMPT = "last_android_update_attempt_v1";
     private static final String PREF_LAST_UPDATE_CHECK_VERSION = "last_android_update_check_version_v1";
     private static final String PREF_PENDING_UPDATE_VERSION = "pending_android_update_version_v1";
@@ -153,7 +154,7 @@ public final class MainActivity extends ComponentActivity {
     private static final int REQUEST_UPDATE_INSTALL_PERMISSION = 707;
     private static final int REQUEST_USSD_BALANCE_PERMISSION = 708;
     private static final int REQUEST_AI_AUDIO_PERMISSION = 709;
-    private static final int REQUEST_WALLPAPER_IMAGE = 709;
+        private static final int REQUEST_WALLPAPER_IMAGE = 709;
     private static final int REQUEST_SPEED_OVERLAY_PERMISSION = 710;
     private static final String USSD_BALANCE_CODE = "*222*328#";
     private static final String DOWNLOAD_NOTIFICATION_CHANNEL = "downloads_complete_v1";
@@ -269,6 +270,7 @@ public final class MainActivity extends ComponentActivity {
     private volatile int appAccessGeneration;
     private boolean showingAiChat;
     private boolean showingLaunchSelector;
+    private boolean aiFeatureEnabled = false;
     private boolean pendingAiAfterPairing;
     private boolean homeTabPageVisible;
     private boolean aiChatRequestInFlight;
@@ -1462,7 +1464,7 @@ public final class MainActivity extends ComponentActivity {
                 if (launchSplashOverlay == overlay) launchSplashOverlay = null;
                 dismissLaunchSplashRunnable = null;
                 showPendingSplashUpdate();
-                showLaunchSelector(true);
+                enterSyncFromSelector();
             }).start();
         };
         handler.postDelayed(dismissLaunchSplashRunnable, 5_180L);
@@ -1491,53 +1493,8 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private void showLaunchSelector(boolean animated) {
-        if (appRoot == null || localUpdateBlocked || appBanned) return;
-        showingLaunchSelector = true;
-        showingAiChat = false;
-        viewingDashboard = false;
-        homeTabPageVisible = false;
-        LinearLayout page = new LinearLayout(this);
-        page.setOrientation(LinearLayout.VERTICAL);
-        page.setGravity(Gravity.CENTER_HORIZONTAL);
-        page.setPadding(dp(22), dp(26), dp(22), dp(20));
-        page.setBackground(themedBackground());
-        FrameLayout logoShell = new FrameLayout(this);
-        logoShell.setBackground(gradientRect(new int[]{Color.rgb(29, 45, 62), Color.rgb(19, 27, 42)}, 27, Color.rgb(70, 94, 119)));
-        logoShell.setElevation(dp(10));
-        ImageView logo = new ImageView(this);
-        logo.setImageResource(R.drawable.ic_launch_logo);
-        logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        logoShell.addView(logo, new FrameLayout.LayoutParams(dp(56), dp(56), Gravity.CENTER));
-        page.addView(logoShell, new LinearLayout.LayoutParams(dp(88), dp(88)));
-        TextView title = text("Elige tu experiencia", 25, true);
-        title.setGravity(Gravity.CENTER);
-        page.addView(title, margin(0, 20, 0, 5));
-        TextView subtitle = bodyText("¿Qué quieres abrir hoy?");
-        subtitle.setGravity(Gravity.CENTER);
-        page.addView(subtitle, margin(0, 0, 0, 26));
-        page.addView(buildLaunchChoice("AiTod4S3", "Para usuarios vinculados · no requiere Premium",
-                "RECOMENDADO", Color.rgb(41, 190, 171), R.drawable.ic_ai_sparkle,
-                this::openAiFromSelector),
-                new LinearLayout.LayoutParams(-1, dp(138)));
-        page.addView(buildLaunchChoice("Tod4S3 Sync", "Sincroniza y administra tus archivos ToDus",
-                "", Color.rgb(153, 115, 255), R.drawable.ic_sync,
-                this::enterSyncFromSelector), margin(0, 18, 0, 0));
-        View spacer = new View(this);
-        page.addView(spacer, new LinearLayout.LayoutParams(1, 0, 1f));
-        TextView selectorFooter = bodyText("Puedes cambiar de opción más tarde");
-        selectorFooter.setGravity(Gravity.CENTER);
-        selectorFooter.setTextSize(12);
-        page.addView(selectorFooter, margin(0, 0, 0, 12));
-        LinearLayout dock = new LinearLayout(this);
-        dock.setGravity(Gravity.CENTER);
-        dock.setPadding(dp(8), dp(7), dp(8), dp(7));
-        dock.setBackground(roundRect(isDarkTheme() ? Color.rgb(22, 27, 40) : Color.rgb(247, 249, 252), 24, borderColor()));
-        addLaunchDockItem(dock, "Inicio", R.drawable.ic_launch_logo, true, () -> showLaunchSelector(true));
-        addLaunchDockItem(dock, "IA", R.drawable.ic_ai_sparkle, false,
-                this::openAiFromSelector);
-        addLaunchDockItem(dock, "Sync", R.drawable.ic_sync, false, this::enterSyncFromSelector);
-        page.addView(dock, new LinearLayout.LayoutParams(-1, dp(62)));
-        showPage(page, animated);
+        // La pantalla de elección fue retirada: Tod4S3 Sync es ahora la única experiencia.
+        enterSyncFromSelector();
     }
 
     private LinearLayout buildLaunchChoice(String name, String detail, String badge, int tint,
@@ -1625,9 +1582,9 @@ public final class MainActivity extends ComponentActivity {
             aiVoiceCallActive = false;
             if (aiChatRequestInFlight) stopAiChatResponse();
             showingAiChat = false;
-            showLaunchSelector(true);
+            showHomeStep(true);
         } else if (!showingLaunchSelector) {
-            showLaunchSelector(true);
+            showHomeStep(true);
         } else {
             super.onBackPressed();
         }
@@ -1816,7 +1773,7 @@ public final class MainActivity extends ComponentActivity {
             TextView badge = text("PREMIUM ACTIVO", 12, true);
             badge.setTextColor(isDarkTheme() ? Color.rgb(99, 230, 190) : Color.rgb(23, 126, 91));
             active.addView(badge);
-            active.addView(text("AiTod4S3 y tus funciones Premium están disponibles", 17, true), margin(0, 7, 0, 0));
+            active.addView(text("Tus funciones Premium están disponibles", 17, true), margin(0, 7, 0, 0));
             active.addView(bodyText("Consumo de datos ilimitado · este plan no tiene un porcentaje máximo."), margin(0, 5, 0, 0));
             active.addView(bodyText("Datos transferidos en el periodo: " + formatBytes(freeQuotaUsedBytes)
                     + " · sin límite de consumo."), margin(0, 5, 0, 0));
@@ -1876,11 +1833,11 @@ public final class MainActivity extends ComponentActivity {
         page.addView(free, margin(0, 14, 0, 14));
 
         page.addView(text("Planes Premium", 19, true), margin(0, 2, 0, 3));
-        page.addView(bodyText("Descargas ilimitadas y AiTod4S3 mientras el plan esté activo."), margin(0, 0, 0, 9));
+        page.addView(bodyText("Descargas ilimitadas mientras el plan esté activo."), margin(0, 0, 0, 9));
         page.addView(bodyText("Premium también incluye cola prioritaria, reintentos automáticos y hasta 3 descargas en paralelo."), margin(0, 0, 0, 9));
-        page.addView(planOffer("Premium 15 días", "250 CUP", "Descargas sin límite · 3 en paralelo · AiTod4S3.", "Premium 15 días · 250 CUP"), margin(0, 0, 0, 8));
-        page.addView(planOffer("Premium 20 días", "300 CUP", "Descargas sin límite · cola prioritaria · AiTod4S3.", "Premium 20 días · 300 CUP"), margin(0, 0, 0, 8));
-        page.addView(planOffer("Premium 30 días", "500 CUP", "Descargas sin límite · reintentos automáticos · AiTod4S3.", "Premium 30 días · 500 CUP"), margin(0, 0, 0, 8));
+        page.addView(planOffer("Premium 15 días", "250 CUP", "Descargas sin límite · 3 en paralelo.", "Premium 15 días · 250 CUP"), margin(0, 0, 0, 8));
+        page.addView(planOffer("Premium 20 días", "300 CUP", "Descargas sin límite · cola prioritaria.", "Premium 20 días · 300 CUP"), margin(0, 0, 0, 8));
+        page.addView(planOffer("Premium 30 días", "500 CUP", "Descargas sin límite · reintentos automáticos.", "Premium 30 días · 500 CUP"), margin(0, 0, 0, 8));
         page.addView(bodyText("Vendedores: @Niku_Blade · @fefefelix"), margin(0, 2, 0, 4));
         LinearLayout paymentMethods = new LinearLayout(this);
         paymentMethods.setOrientation(LinearLayout.HORIZONTAL);
@@ -4833,19 +4790,18 @@ public final class MainActivity extends ComponentActivity {
     private void addHomeTabs(LinearLayout page, boolean downloadsTab, boolean aiTabSelected) {
         LinearLayout tabs = new LinearLayout(this);
         tabs.setOrientation(LinearLayout.HORIZONTAL);
-        boolean showAi = true;
         addIconTab(tabs, "Todo: entregas ToDus", R.drawable.ic_inbox_delivery,
-                !downloadsTab && !aiTabSelected, () -> showHomeStep(true), 1f);
+                !downloadsTab, () -> showHomeStep(true), 1f);
         addIconTab(tabs, "Descargas guardadas", R.drawable.ic_download_arrow,
                 downloadsTab, () -> showDownloadsStep(true), 1f);
-        if (showAi) {
-            addIconTab(tabs, "AiTod4S3", R.drawable.ic_ai_sparkle,
-                    aiTabSelected, () -> showAiChat(true), 1f);
-        }
         page.addView(tabs, margin(0, 14, 0, 0));
     }
 
     private void showAiChat(boolean animated) {
+        if (!aiFeatureEnabled) {
+            showHomeStep(animated);
+            return;
+        }
         viewingDashboard = false;
         showingAiChat = true;
         LinearLayout page = new LinearLayout(this);
@@ -7153,10 +7109,8 @@ public final class MainActivity extends ComponentActivity {
                         showDashboard(dashboardFilter, true);
                         refreshAccountProfile();
                         Toast.makeText(this, "Vínculo con el bot renovado. Tu sesión ToDus se conservó.", Toast.LENGTH_LONG).show();
-                    } else if (pendingAiAfterPairing) {
-                        pendingAiAfterPairing = false;
-                        showAiChat(true);
                     } else {
+                        pendingAiAfterPairing = false;
                         showPhoneStep(true);
                     }
                 });
