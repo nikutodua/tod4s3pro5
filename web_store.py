@@ -37,6 +37,11 @@ _PROFILE_PHOTO_CHECKER: Callable[[int], bytes | None] | None = None
 _APP_TASK_BRIDGE: Callable[[str, int, dict], tuple[dict, int]] | None = None
 _APP_BACKUP_NOTIFIER: Callable[[str], None] | None = None
 _APP_UPDATE_BAN_NOTIFIER: Callable[[dict], None] | None = None
+_STORE_CATALOG: Callable[[], list[dict]] | None = None
+_STORE_BALANCE: Callable[[int], int] | None = None
+_STORE_CASH_ORDER: Callable[[int, str, str, str | None], dict | None] | None = None
+_STORE_REDEEM: Callable[[int, str, str, str | None], tuple[bool, str, dict | None, int]] | None = None
+_STORE_ORDERS: Callable[[int], list[dict]] | None = None
 _APP_TASK_BRIDGE_LOCK = Lock()
 _AI_RATE_LOCK = Lock()
 _AI_REQUESTS_BY_USER: dict[int, list[float]] = {}
@@ -1126,6 +1131,32 @@ class StoreHandler(SimpleHTTPRequestHandler):
     def do_GET(self):  # noqa: N802
         parsed = urlsplit(unquote(self.path))
         path = parsed.path
+        if path == "/api/app/store/catalog":
+            authorization = self.headers.get("Authorization", "")
+            token = authorization[7:].strip() if authorization.lower().startswith("bearer ") else ""
+            identity, error, status = _authorize_app_token(token)
+            if error:
+                self._json_response(error, status)
+                return
+            if _STORE_CATALOG is None:
+                self._json_response({"ok": False, "error": "store_unavailable"}, 503)
+                return
+            try:
+                catalog = _STORE_CATALOG()
+                balance = _STORE_BALANCE(int(identity["user_id"])) if _STORE_BALANCE else 0
+                orders = _STORE_ORDERS(int(identity["user_id"])) if _STORE_ORDERS else []
+                safe = []
+                for item in catalog if isinstance(catalog, list) else []:
+                    if isinstance(item, dict):
+                        safe.append({k: item.get(k) for k in (
+                            "id", "kind", "title", "filename", "price_cup", "referral_price", "days"
+                        ) if k in item})
+                self._json_response({"ok": True, "catalog": safe,
+                                     "balance": max(0, int(balance or 0)),
+                                     "orders": orders if isinstance(orders, list) else []})
+            except Exception:
+                self._json_response({"ok": False, "error": "store_unavailable"}, 503)
+            return
         if path == "/api/app/profile/photo":
             authorization = self.headers.get("Authorization", "")
             token = authorization[7:].strip() if authorization.lower().startswith("bearer ") else ""
@@ -1312,6 +1343,7 @@ class StoreHandler(SimpleHTTPRequestHandler):
             "/api/app/pair", "/api/app/revoke", "/api/app/deliveries/delete",
             "/api/app/download", "/api/app/tasks/cancel", "/api/app/cloud/clear",
             "/api/app/premium/claim", "/api/app/support", "/api/app/ai/chat", "/api/app/ai/chat/stream",
+            "/api/app/store/order", "/api/app/store/redeem",
             "/api/app/nikudaria/agent",
             "/api/app/update-decline", "/api/app/device-status", "/api/app/compress",
             "/api/app/announcements/respond", "/api/app/announcements/dismiss",
@@ -1642,6 +1674,46 @@ class StoreHandler(SimpleHTTPRequestHandler):
                 "plan": str(profile.get("plan", "premium")),
             })
             return
+        if parsed.path in {"/api/app/store/order", "/api/app/store/redeem"}:
+            identity = sync_api.app_identity_for_token(token)
+            if identity is None:
+                self._json_response({"ok": False, "error": "unauthorized"}, 401)
+                return
+            item_id = str(body.get("item_id", "")).strip()
+            if not item_id or len(item_id) > 80:
+                self._json_response({"ok": False, "error": "invalid_item"}, 400)
+                return
+            user_id = int(identity["user_id"])
+            name = str(body.get("name", "Usuario"))[:80]
+            username = str(body.get("username", ""))[:64]
+            if parsed.path == "/api/app/store/redeem":
+                if _STORE_REDEEM is None:
+                    self._json_response({"ok": False, "error": "store_unavailable"}, 503)
+                    return
+                try:
+                    ok, reason, order, balance = _STORE_REDEEM(user_id, item_id, name, username)
+                except Exception:
+                    self._json_response({"ok": False, "error": "store_unavailable"}, 503)
+                    return
+                if not ok:
+                    status = 402 if reason in {"insufficient", "unavailable"} else 409
+                    self._json_response({"ok": False, "error": reason, "balance": balance}, status)
+                    return
+                self._json_response({"ok": True, "order": order, "balance": balance}, 201)
+                return
+            if _STORE_CASH_ORDER is None:
+                self._json_response({"ok": False, "error": "store_unavailable"}, 503)
+                return
+            try:
+                order = _STORE_CASH_ORDER(user_id, item_id, name, username)
+            except Exception:
+                order = None
+            if not order:
+                self._json_response({"ok": False, "error": "item_unavailable"}, 409)
+                return
+            self._json_response({"ok": True, "order": order,
+                                 "payment": {"number": "58449084", "card": "9227069995422782"}}, 201)
+            return
         if parsed.path == "/api/app/download":
             payload, status = _dispatch_app_task(token, "enqueue", body)
             self._json_response(payload, status)
@@ -1757,10 +1829,21 @@ class StoreHandler(SimpleHTTPRequestHandler):
 def start_store_server(
     profile_checker: Callable[[int], dict] | None = None,
     profile_photo_checker: Callable[[int], bytes | None] | None = None,
+    store_catalog: Callable[[], list[dict]] | None = None,
+    store_balance: Callable[[int], int] | None = None,
+    store_cash_order: Callable[[int, str, str, str | None], dict | None] | None = None,
+    store_redeem: Callable[[int, str, str, str | None], tuple[bool, str, dict | None, int]] | None = None,
+    store_orders: Callable[[int], list[dict]] | None = None,
 ) -> Thread:
-    global _PROFILE_CHECKER, _PROFILE_PHOTO_CHECKER
+    global _PROFILE_CHECKER, _PROFILE_PHOTO_CHECKER, _STORE_CATALOG, _STORE_BALANCE
+    global _STORE_CASH_ORDER, _STORE_REDEEM, _STORE_ORDERS
     _PROFILE_CHECKER = profile_checker
     _PROFILE_PHOTO_CHECKER = profile_photo_checker
+    _STORE_CATALOG = store_catalog
+    _STORE_BALANCE = store_balance
+    _STORE_CASH_ORDER = store_cash_order
+    _STORE_REDEEM = store_redeem
+    _STORE_ORDERS = store_orders
     port = int(os.getenv("PORT", "8080"))
     server = ThreadingHTTPServer(("0.0.0.0", port), StoreHandler)
     thread = Thread(target=server.serve_forever, name="todus-store-http", daemon=True)

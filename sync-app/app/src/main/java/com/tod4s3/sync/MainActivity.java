@@ -2484,6 +2484,89 @@ public final class MainActivity extends ComponentActivity {
         showDashboard("completed", animated);
     }
 
+    private void showStoreStep(boolean animated) {
+        if (token == null || token.isEmpty()) { showBotStep(true); return; }
+        LinearLayout page = createStepPage(0, "Tienda", "Productos publicados desde el bot. Usa tu saldo de referidos para canjear.");
+        Button back = secondaryButton("Volver");
+        back.setOnClickListener(v -> showDashboard("all", true));
+        page.addView(back, margin(0, 10, 0, 8));
+        TextView balanceText = text("Cargando saldo y productos…", 16, true);
+        page.addView(balanceText, margin(0, 8, 0, 8));
+        LinearLayout products = new LinearLayout(this);
+        products.setOrientation(LinearLayout.VERTICAL);
+        page.addView(products, margin(0, 4, 0, 16));
+        showPage(page, animated);
+        final String current = token;
+        new Thread(() -> {
+            try {
+                JSONObject result = request("GET", "/api/app/store/catalog", "", current);
+                JSONArray catalog = result.optJSONArray("catalog");
+                int balance = result.optInt("balance", 0);
+                runOnUiThread(() -> {
+                    balanceText.setText("Saldo de referidos: " + balance);
+                    products.removeAllViews();
+                    if (catalog == null || catalog.length() == 0) {
+                        products.addView(text("Todavía no hay productos publicados.", 15, false), margin(0, 8, 0, 0));
+                        return;
+                    }
+                    for (int i = 0; i < catalog.length(); i++) {
+                        JSONObject item = catalog.optJSONObject(i);
+                        if (item == null) continue;
+                        String id = item.optString("id", "");
+                        String title = item.optString("title", item.optString("filename", "Producto"));
+                        int cup = item.optInt("price_cup", 0);
+                        int points = item.optInt("referral_price", 0);
+                        LinearLayout row = new LinearLayout(this);
+                        row.setOrientation(LinearLayout.VERTICAL);
+                        row.setPadding(dp(14), dp(12), dp(14), dp(12));
+                        row.setBackground(roundRect(isDarkTheme() ? Color.rgb(35, 27, 35) : Color.WHITE, 16, borderColor()));
+                        row.addView(text(title, 17, true));
+                        String price = (cup > 0 ? cup + " CUP" : "Pago manual") + (points > 0 ? "  ·  " + points + " puntos" : "");
+                        row.addView(text(price, 14, false), margin(0, 4, 0, 4));
+                        LinearLayout actions = new LinearLayout(this);
+                        Button redeem = new Button(this);
+                        redeem.setText("Canjear con saldo");
+                        redeem.setEnabled(points > 0 && balance >= points);
+                        redeem.setOnClickListener(v -> redeemStoreItem(id, current));
+                        actions.addView(redeem, new LinearLayout.LayoutParams(0, -2, 1f));
+                        Button pay = new Button(this);
+                        pay.setText("Pagar CUP");
+                        pay.setOnClickListener(v -> createStoreOrder(id, current));
+                        actions.addView(pay, new LinearLayout.LayoutParams(0, -2, 1f));
+                        row.addView(actions);
+                        products.addView(row, margin(0, 0, 0, 10));
+                    }
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> balanceText.setText("No se pudo cargar la tienda. Intenta nuevamente."));
+            }
+        }, "store-catalog").start();
+    }
+
+    private void redeemStoreItem(String itemId, String session) {
+        new Thread(() -> {
+            try {
+                JSONObject body = new JSONObject().put("item_id", itemId);
+                JSONObject result = request("POST", "/api/app/store/redeem", body.toString(), session);
+                runOnUiThread(() -> { Toast.makeText(this, "Canje realizado. Saldo: " + result.optInt("balance", 0), Toast.LENGTH_LONG).show(); showStoreStep(false); });
+            } catch (Exception e) { runOnUiThread(() -> Toast.makeText(this, "No se pudo canjear: " + e.getMessage(), Toast.LENGTH_LONG).show()); }
+        }, "store-redeem").start();
+    }
+
+    private void createStoreOrder(String itemId, String session) {
+        new Thread(() -> {
+            try {
+                JSONObject result = request("POST", "/api/app/store/order", new JSONObject().put("item_id", itemId).toString(), session);
+                JSONObject payment = result.optJSONObject("payment");
+                String message = "Pedido creado. Confirma " + (payment == null ? PAYMENT_CONFIRMATION_NUMBER : payment.optString("number"))
+                        + " y tarjeta " + (payment == null ? PAYMENT_CARD_NUMBER : payment.optString("card"));
+                runOnUiThread(() -> new AlertDialog.Builder(this).setTitle("Pago de tienda").setMessage(message)
+                        .setPositiveButton("Copiar datos", (d, w) -> copyPaymentValue("Datos de pago", PAYMENT_CONFIRMATION_NUMBER + " / " + PAYMENT_CARD_NUMBER))
+                        .setNegativeButton("Cerrar", null).show());
+            } catch (Exception e) { runOnUiThread(() -> Toast.makeText(this, "No se pudo crear el pedido: " + e.getMessage(), Toast.LENGTH_LONG).show()); }
+        }, "store-order").start();
+    }
+
     private void showDashboard(String filter, boolean animated) {
         if ("tools".equals(filter)) filter = "all";
         boolean alreadyOnDashboard = viewingDashboard && currentPage != null && dashboardItemsBox != null;
@@ -4099,6 +4182,7 @@ public final class MainActivity extends ComponentActivity {
 
         addDrawerSectionHeader(rows, "Planes y archivos");
         addDrawerRow(rows, null, "", "Planes y ofertas", "Ver opciones y precios", () -> showPlansStep(true));
+        if (token != null && !token.isEmpty()) addDrawerRow(rows, null, "", "Tienda", "Productos publicados y saldo de referidos", () -> showStoreStep(true));
         addDrawerRow(rows, null, "", "Archivos de ToDus", "Entregas del bot", () -> showDashboard("all", true));
         addDrawerRow(rows, null, "", "Descargas", "Archivos guardados en el teléfono", () -> showDashboard("completed", true));
 

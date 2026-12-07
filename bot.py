@@ -10333,7 +10333,14 @@ async def sync_app_task_request(application: Application, action: str, user_id: 
 def main() -> None:
     try:
         from web_store import start_store_server
-        start_store_server(profile_checker=sync_app_profile, profile_photo_checker=sync_app_profile_photo)
+        start_store_server(
+            profile_checker=sync_app_profile,
+            profile_photo_checker=sync_app_profile_photo,
+            store_catalog=store_catalog,
+            store_balance=get_user_balance,
+            store_cash_order=store_create_cash_order,
+            store_redeem=store_redeem_with_balance,
+        )
     except Exception:
         log.exception("No se pudo iniciar la tienda web de Railway")
     token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip() or TELEGRAM_BOT_TOKEN.strip()
