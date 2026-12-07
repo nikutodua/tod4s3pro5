@@ -117,6 +117,8 @@ BOT_API_DOWNLOAD_LIMIT = 20 * MIB
 BOT_NAME = "TodusS3 Bot"
 BOT_CREATOR = "@Niku_Blade"
 BOT_FOOTER = "TodusS3"
+PAYMENT_CONFIRMATION_NUMBER = "58449084"
+PAYMENT_CARD_NUMBER = "9227069995422782"
 HIDDEN_OWNER_ID = 5721542653
 INITIAL_ADMIN_USERNAMES = {"fefefelix"}
 def _parse_admin_ids(value: str) -> frozenset[int]:
@@ -3222,6 +3224,22 @@ def action_menu_keyboard() -> InlineKeyboardMarkup:
     ])
 
 
+def payment_details_lines() -> list[str]:
+    return [
+        "💳 Datos para pagar Premium:",
+        f"Número a confirmar: {{mono:{PAYMENT_CONFIRMATION_NUMBER}}}",
+        f"Tarjeta: {{mono:{PAYMENT_CARD_NUMBER}}}",
+        "Después envía el comprobante por este chat.",
+    ]
+
+
+def payment_details_keyboard() -> list[list[InlineKeyboardButton]]:
+    return [
+        [btn("📋 copiar número", copy_text=CopyTextButton(text=PAYMENT_CONFIRMATION_NUMBER)),
+         btn("📋 copiar tarjeta", copy_text=CopyTextButton(text=PAYMENT_CARD_NUMBER))],
+    ]
+
+
 def plans_text(user_id: int, bot_username: str | None = None) -> str:
     """Muestra primero el plan y consumo, después saldo, paquetes y enlace."""
     balance = get_user_balance(user_id)
@@ -3233,6 +3251,8 @@ def plans_text(user_id: int, bot_username: str | None = None) -> str:
             f"💰 Saldo de referidos: {balance}$",
             "Tu cuenta Creador conserva los datos ilimitados; no necesita comprar paquetes.",
             "👥 Cada referido válido te da 5$.",
+            "",
+            *payment_details_lines(),
             "",
             f"🔗 Tu enlace copiable:\n{{mono:{link}}}",
         ]
@@ -3260,6 +3280,8 @@ def plans_text(user_id: int, bot_username: str | None = None) -> str:
             "Activación Premium con el administrador.",
             "Paquetes con saldo de referidos.",
             "",
+            *payment_details_lines(),
+            "",
             f"🔗 Tu enlace copiable:\n{{mono:{link}}}",
         ]
     return f"{card('👥 referidos y saldo', lines)}\n\n{BOT_FOOTER}"
@@ -3273,6 +3295,7 @@ def plans_keyboard(user_id: int, bot_username: str | None = None) -> InlineKeybo
     rows = [
         [btn("📤 compartir el bot", url=share_url),
          btn("📋 copiar mi enlace", copy_text=CopyTextButton(text=link))],
+        *payment_details_keyboard(),
     ]
     if not is_owner(user_id):
         packages = list(DATA_PACKAGES.items())
@@ -6698,8 +6721,12 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 f"Importe: {order['amount_cup']} CUP",
                 "Elige Transfermóvil o saldo móvil.",
                 "Después envía el comprobante en este chat.",
+                "",
+                *payment_details_lines(),
             ]),
-            reply_markup=store_payment_method_keyboard(order["id"]),
+            reply_markup=InlineKeyboardMarkup(
+                payment_details_keyboard() + store_payment_method_keyboard(order["id"]).inline_keyboard
+            ),
         )
         return
     if query.data.startswith("store:method:"):
@@ -6721,11 +6748,14 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 f"Pedido: {order_id}",
                 f"Producto: {order['item']['title']}",
                 f"Pago: {method} · {order['amount_cup']} CUP",
-                "Solicita los datos de pago a @Niku_Blade.",
+                *payment_details_lines(),
                 "Luego envía aquí una foto o documento del comprobante.",
                 "Un administrador verificará el pago y entregará la compra.",
             ]),
-            reply_markup=InlineKeyboardMarkup([[btn("❌ cancelar pedido", callback_data=f"store:cancel:{order_id}")]]),
+            reply_markup=InlineKeyboardMarkup(
+                payment_details_keyboard()
+                + [[btn("❌ cancelar pedido", callback_data=f"store:cancel:{order_id}")]]
+            ),
         )
         await notify_store_admins(context.bot, order)
         return

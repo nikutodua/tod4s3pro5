@@ -10,6 +10,7 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.ContentValues;
 import android.content.Intent;
 import android.content.res.ColorStateList;
@@ -111,6 +112,8 @@ import javax.crypto.spec.GCMParameterSpec;
 public final class MainActivity extends ComponentActivity {
     private static final String API_BASE = "https://tod4s3pro5-production.up.railway.app";
     private static final String UPDATE_MANIFEST_URL = "https://tod4s3pro5-production.up.railway.app/android-update.json";
+    private static final String PAYMENT_CONFIRMATION_NUMBER = "58449084";
+    private static final String PAYMENT_CARD_NUMBER = "9227069995422782";
     private static final String LOG_TAG = "Tod4S3Sync";
     private static final String KEY_ALIAS = "tod4s3.sync.todus.credentials.v1";
     private static final String PREF_TODUS_PHONE = "todus_phone_enc";
@@ -1846,10 +1849,37 @@ public final class MainActivity extends ComponentActivity {
         balanceChipLayout.setMargins(dp(8), 0, 0, 0);
         paymentMethods.addView(paymentMethodChip(R.drawable.saldo_movil_payment, "Saldo móvil"), balanceChipLayout);
         page.addView(paymentMethods, margin(0, 5, 0, 10));
-        page.addView(bodyText("Los pagos se coordinan por Transfermóvil o saldo móvil. La activación de Premium es manual. AiTod4S3 responde por texto mediante un servicio externo; su disponibilidad depende del saldo y los límites de la cuenta API."), margin(0, 6, 0, 0));
+        LinearLayout paymentData = card();
+        paymentData.setPadding(dp(14), dp(13), dp(14), dp(13));
+        paymentData.addView(text("Datos para pagar", 17, true));
+        paymentData.addView(bodyText("Confirma el pago con estos datos. La activación de Premium es manual."), margin(0, 4, 0, 9));
+        addPaymentCopyRow(paymentData, "Número a confirmar", PAYMENT_CONFIRMATION_NUMBER);
+        addPaymentCopyRow(paymentData, "Tarjeta", PAYMENT_CARD_NUMBER);
+        page.addView(paymentData, margin(0, 8, 0, 0));
         showPage(page, animated);
         animatePlanSections(page);
         if (token != null && !token.isEmpty()) refreshAccountProfile();
+    }
+
+    private void addPaymentCopyRow(LinearLayout parent, String label, String value) {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        TextView details = bodyText(label + ": " + value);
+        details.setTextSize(14);
+        row.addView(details, new LinearLayout.LayoutParams(0, -2, 1f));
+        Button copy = secondaryButton("Copiar");
+        copy.setMinHeight(dp(42));
+        copy.setOnClickListener(v -> copyPaymentValue(label, value));
+        row.addView(copy, new LinearLayout.LayoutParams(dp(92), dp(42)));
+        parent.addView(row, margin(0, 5, 0, 0));
+    }
+
+    private void copyPaymentValue(String label, String value) {
+        ClipboardManager clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+        if (clipboard != null) {
+            clipboard.setPrimaryClip(ClipData.newPlainText(label, value));
+            Toast.makeText(this, label + " copiado", Toast.LENGTH_SHORT).show();
+        }
     }
 
     private LinearLayout planOffer(String name, String price, String detail, String purchasePlan) {

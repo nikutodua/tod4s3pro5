@@ -19,8 +19,8 @@ android {
         applicationId = "com.tod4s3.sync"
         minSdk = 24
         targetSdk = 35
-        versionCode = 151
-        versionName = "1.6.6"
+        versionCode = 152
+        versionName = "1.6.7"
     }
 
     signingConfigs {
