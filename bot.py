@@ -381,6 +381,7 @@ PLAN_DATA_FILE = os.getenv("PLAN_DATA_FILE", str(DATA_DIR / "user_plans.json"))
 STORE_DATA_FILE = os.getenv("STORE_DATA_FILE", str(DATA_DIR / "store.json"))
 REFERRAL_START_BALANCE = 5
 REFERRAL_REWARD = 5
+PROMO_CODES = {"PREMIUM100": 100, "BIENVENIDA25": 25}
 USAGE_DATA_FILE = os.getenv("USAGE_DATA_FILE", str(DATA_DIR / "daily_usage.json"))
 HISTORY_DATA_FILE = os.getenv("HISTORY_DATA_FILE", str(DATA_DIR / "task_history.json"))
 _HISTORY_LOCK = threading.RLock()
@@ -725,6 +726,37 @@ def get_user_balance(user_id: int) -> int:
         return default_balance
 
 
+def _append_balance_movement(data: dict, user_id: int, delta: int, reason: str,
+                             movement_id: str | None = None) -> bool:
+    """Guarda un movimiento idempotente junto al saldo persistente."""
+    if not isinstance(data, dict) or user_id <= 0 or delta == 0:
+        return False
+    ledger = data.setdefault("balance_movements", {})
+    if not isinstance(ledger, dict):
+        ledger = {}
+        data["balance_movements"] = ledger
+    key = str(movement_id or uuid.uuid4().hex)
+    if key in ledger:
+        return False
+    ledger[key] = {"id": key, "user_id": int(user_id), "delta": int(delta),
+                   "reason": str(reason)[:120], "created_at": datetime.now(timezone.utc).isoformat()}
+    if len(ledger) > 5000:
+        for old in list(ledger)[:-5000]:
+            ledger.pop(old, None)
+    return True
+
+
+def referral_stats(user_id: int) -> dict:
+    data = _load_json(USERS_DATA_FILE)
+    users = data.get("users", {}) if isinstance(data, dict) else {}
+    movements = data.get("balance_movements", {}) if isinstance(data, dict) else {}
+    count = sum(1 for account in users.values() if isinstance(account, dict)
+                and int(account.get("referred_by", 0) or 0) == int(user_id)) if isinstance(users, dict) else 0
+    rows = [m for m in movements.values() if isinstance(m, dict) and int(m.get("user_id", 0) or 0) == int(user_id)] if isinstance(movements, dict) else []
+    return {"valid": count, "earned": sum(max(0, int(m.get("delta", 0) or 0)) for m in rows),
+            "spent": sum(max(0, -int(m.get("delta", 0) or 0)) for m in rows), "movements": rows[-20:]}
+
+
 def grant_user_balance(user_id: int, amount: int) -> tuple[bool, int]:
     """Acredita saldo a un ID existente o crea su registro mínimo."""
     if user_id <= 0 or amount <= 0:
@@ -744,6 +776,7 @@ def grant_user_balance(user_id: int, amount: int) -> tuple[bool, int]:
         entry["balance_granted_at"] = datetime.now(timezone.utc).isoformat()
         users[str(user_id)] = entry
         data["users"] = users
+        _append_balance_movement(data, user_id, amount, "saldo otorgado")
         _save_json(USERS_DATA_FILE, data)
         return True, current + amount
     except (TypeError, ValueError, OSError) as exc:
@@ -778,6 +811,7 @@ def purchase_data_package(user_id: int, package_key: str) -> tuple[bool, str, in
         entry["last_data_package_at"] = datetime.now(timezone.utc).isoformat()
         users[str(user_id)] = entry
         data["users"] = users
+        _append_balance_movement(data, user_id, -int(package["price"]), f"paquete {package_key}")
         _save_json(USERS_DATA_FILE, data)
         return True, "ok", entry["balance"], entry["data_quota_remaining_bytes"]
     except (TypeError, ValueError, OSError) as exc:
@@ -1008,6 +1042,7 @@ def store_redeem_with_balance(user_id: int, item_id: str, name: str,
                 orders = []
             orders.insert(0, order)
             store_data["orders"] = orders[:500]
+            _append_balance_movement(users_data, user_id, -price, f"canje tienda {item_id}", f"order:{order['id']}")
             if not _save_json_checked(STORE_DATA_FILE, store_data):
                 return False, "storage_error", None, balance
             if not _save_json_checked(USERS_DATA_FILE, users_data):
@@ -1026,6 +1061,30 @@ def referral_link(user_id: int, bot_username: str | None = None) -> str:
     if not username:
         username = "jk_down_bot"
     return f"https://t.me/{username}?start=ref_{int(user_id)}"
+
+
+async def promo_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    user = update.effective_user
+    message = update.effective_message
+    if not user or not message:
+        return
+    code = str((getattr(context, "args", []) or [""])[0]).strip().upper()
+    amount = int(PROMO_CODES.get(code, 0))
+    if not amount:
+        await message.reply_text("Código inválido. Usa /promo CODIGO.")
+        return
+    data = _load_json(USERS_DATA_FILE)
+    users = data.setdefault("users", {})
+    entry = users.setdefault(str(user.id), {"user_id": user.id, "balance": REFERRAL_START_BALANCE})
+    used = entry.setdefault("promo_codes", [])
+    if code in used:
+        await message.reply_text("Ese código ya fue utilizado en tu cuenta.")
+        return
+    entry["balance"] = max(0, int(entry.get("balance", REFERRAL_START_BALANCE))) + amount
+    used.append(code)
+    _append_balance_movement(data, user.id, amount, f"código promocional {code}", f"promo:{user.id}:{code}")
+    _save_json(USERS_DATA_FILE, data)
+    await message.reply_text(f"Código aplicado. Recibiste {amount}$ de saldo.", reply_markup=main_keyboard(user.id))
 
 
 def apply_referral(user_id: int, referrer_id: int) -> bool:
@@ -1051,6 +1110,18 @@ def apply_referral(user_id: int, referrer_id: int) -> bool:
             users[str(referrer_id)] = inviter
         inviter_default = 0 if is_owner(referrer_id) else REFERRAL_START_BALANCE
         inviter["balance"] = max(0, int(inviter.get("balance", inviter_default))) + REFERRAL_REWARD
+        _append_balance_movement(data, referrer_id, REFERRAL_REWARD, "referido válido", f"referral:{user_id}")
+        valid_count = sum(1 for account in users.values() if isinstance(account, dict)
+                          and int(account.get("referred_by", 0) or 0) == int(referrer_id)) + 1
+        milestones = inviter.setdefault("referral_milestones", [])
+        if not isinstance(milestones, list):
+            milestones = []
+            inviter["referral_milestones"] = milestones
+        bonus = {5: 25, 10: 50}.get(valid_count, 0)
+        if bonus and valid_count not in milestones:
+            inviter["balance"] += bonus
+            milestones.append(valid_count)
+            _append_balance_movement(data, referrer_id, bonus, f"bono {valid_count} referidos", f"milestone:{referrer_id}:{valid_count}")
         invited["referred_by"] = referrer_id
         invited["referral_rewarded"] = True
         invited["referral_reward"] = REFERRAL_START_BALANCE
@@ -5405,6 +5476,7 @@ def profile_text(user_id: int, user_name: str, username: str | None = None) -> s
         "",
         f"💰 Saldo de referidos: {get_user_balance(user_id)}$",
         f"👥 Referidos: {referrals}",
+        f"📈 Ganado: {referral_stats(user_id)['earned']}$ · Usado: {referral_stats(user_id)['spent']}$",
     ]
     return card("👤 Mi perfil", lines)
 
@@ -9941,6 +10013,10 @@ def sync_app_profile(user_id: int) -> dict:
         "expires_at": str(entry.get("expires_at", "")),
         "days_remaining": remaining_days,
     }
+    stats = referral_stats(user_id)
+    profile["referrals"] = stats["valid"]
+    profile["referral_earned"] = stats["earned"]
+    profile["referral_spent"] = stats["spent"]
     if plan == "free":
         # Reutiliza el mismo bucket que limita las transferencias en el bot y
         # su marca de inicio para mantener exactamente el periodo rodante de 24 h.
@@ -10429,6 +10505,7 @@ def main() -> None:
     application.add_handler(CommandHandler("actualizacion", apk_command))
     application.add_handler(CommandHandler("actualiza", apk_command))
     application.add_handler(CommandHandler("top", top_command))
+    application.add_handler(CommandHandler("promo", promo_command))
     application.add_handler(CommandHandler("backup", backup_command))
     application.add_handler(CommandHandler("jkadmin", jkadmin_command))
     application.add_handler(CommandHandler("crear_ia", create_ai_account_command))

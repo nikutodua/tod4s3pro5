@@ -1297,6 +1297,10 @@ class StoreHandler(SimpleHTTPRequestHandler):
                     payload["store_balance"] = max(0, int(_STORE_BALANCE(user_id)))
                 except Exception:
                     payload["store_balance"] = 0
+            for key in ("referrals", "referral_earned", "referral_spent"):
+                value = profile.get(key)
+                if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+                    payload[key] = value
             quota = profile.get("quota")
             if isinstance(quota, dict):
                 limit = quota.get("limit_bytes")

@@ -268,6 +268,9 @@ public final class MainActivity extends ComponentActivity {
     private boolean profileRefreshInFlight;
     private boolean profileRefreshPending;
     private int storeBalance;
+    private int referralCount;
+    private int referralEarned;
+    private int referralSpent;
     private volatile boolean appBanned;
     private boolean bannedScreenVisible;
     private volatile boolean unbannedScreenVisible;
@@ -2511,7 +2514,8 @@ public final class MainActivity extends ComponentActivity {
                 JSONArray orders = result.optJSONArray("orders");
                 int balance = result.optInt("balance", 0);
                 runOnUiThread(() -> {
-                    balanceText.setText("Saldo de referidos: " + balance);
+                    balanceText.setText("Saldo: " + balance + " · Referidos válidos: " + referralCount
+                            + " · Ganado: " + referralEarned + " · Usado: " + referralSpent);
                     StringBuilder historyText = new StringBuilder("Historial de compras:\n");
                     String deliveredId = "";
                     if (orders == null || orders.length() == 0) historyText.append("Sin compras todavía.");
@@ -7795,6 +7799,9 @@ public final class MainActivity extends ComponentActivity {
                 String newExpiry = profile.optString("expires", "");
                 int newDaysRemaining = profile.optInt("days_remaining", -1);
                 int newStoreBalance = Math.max(0, profile.optInt("store_balance", 0));
+                int newReferralCount = Math.max(0, profile.optInt("referrals", 0));
+                int newReferralEarned = Math.max(0, profile.optInt("referral_earned", 0));
+                int newReferralSpent = Math.max(0, profile.optInt("referral_spent", 0));
                 JSONObject quota = profile.optJSONObject("quota");
                 long newQuotaLimit = quota == null ? 0 : Math.max(0, quota.optLong("limit_bytes", 0));
                 long newQuotaUsed = quota == null ? 0 : Math.max(0, quota.optLong("used_bytes", 0));
@@ -7823,6 +7830,9 @@ public final class MainActivity extends ComponentActivity {
                     premiumExpiresAt = newExpiry;
                     planDaysRemaining = newDaysRemaining;
                     storeBalance = newStoreBalance;
+                    referralCount = newReferralCount;
+                    referralEarned = newReferralEarned;
+                    referralSpent = newReferralSpent;
                     freeQuotaLimitBytes = newQuotaLimit;
                     freeQuotaUsedBytes = newQuotaUsed;
                     freeQuotaRemainingBytes = newQuotaRemaining;
@@ -7897,7 +7907,7 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private String accountPlanShortLabel() {
-        String balance = " · Saldo " + storeBalance;
+        String balance = " · Saldo " + storeBalance + " · Ref. " + referralCount;
         if (premiumActive) return (premiumVerified ? "Premium activo y verificado" : "Premium pendiente de verificar") + balance;
         if (token == null || token.isEmpty()) return "Cuenta sin vincular";
         return "Plan Gratis" + balance;
