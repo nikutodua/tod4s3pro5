@@ -5,6 +5,7 @@ import mimetypes
 import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import tempfile
@@ -16,7 +17,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import BoundedSemaphore, Lock, Thread
 from typing import Callable
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 from app_config import public_site_origin
 import sync_api
 import todus_s3_storage
@@ -42,6 +43,8 @@ _STORE_BALANCE: Callable[[int], int] | None = None
 _STORE_CASH_ORDER: Callable[[int, str, str, str | None], dict | None] | None = None
 _STORE_REDEEM: Callable[[int, str, str, str | None], tuple[bool, str, dict | None, int]] | None = None
 _STORE_ORDERS: Callable[[int], list[dict]] | None = None
+_STORE_ORDER: Callable[[int, str], dict | None] | None = None
+_STORE_DOWNLOAD_KEYS: dict[str, tuple[int, str, float]] = {}
 _APP_TASK_BRIDGE_LOCK = Lock()
 _AI_RATE_LOCK = Lock()
 _AI_REQUESTS_BY_USER: dict[int, list[float]] = {}
@@ -1157,6 +1160,66 @@ class StoreHandler(SimpleHTTPRequestHandler):
             except Exception:
                 self._json_response({"ok": False, "error": "store_unavailable"}, 503)
             return
+        if path == "/api/app/store/download":
+            authorization = self.headers.get("Authorization", "")
+            token = authorization[7:].strip() if authorization.lower().startswith("bearer ") else ""
+            identity, error, status = _authorize_app_token(token)
+            if error:
+                self._json_response(error, status)
+                return
+            query = parse_qs(urlsplit(self.path).query)
+            order_id = str((query.get("order_id") or [""])[0]).strip()
+            order = _STORE_ORDER(int(identity["user_id"]), order_id) if _STORE_ORDER and order_id else None
+            if not order or order.get("status") != "delivered" or order.get("item", {}).get("kind") != "file":
+                self._json_response({"ok": False, "error": "file_not_ready"}, 404)
+                return
+            file_id = str(order.get("item", {}).get("file_id", "")).strip()
+            bot_token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+            if not file_id or not bot_token:
+                self._json_response({"ok": False, "error": "download_unavailable"}, 503)
+                return
+            try:
+                api = "https://api.telegram.org/bot" + bot_token + "/getFile?file_id=" + quote(file_id, safe="")
+                with urllib.request.urlopen(api, timeout=20) as response:
+                    file_data = json.loads(response.read())
+                file_path = str((file_data.get("result") or {}).get("file_path", ""))
+                if not file_path or ".." in file_path or len(file_path) > 512:
+                    raise ValueError("invalid_file_path")
+                key = secrets.token_urlsafe(24)
+                _STORE_DOWNLOAD_KEYS[key] = (int(identity["user_id"]), order_id, time.time() + 900)
+                self._json_response({"ok": True, "download_url": _safe_site_origin(self) + "/api/app/store/file?key=" + quote(key, safe="")}, 200)
+            except Exception:
+                self._json_response({"ok": False, "error": "download_unavailable"}, 503)
+            return
+        if path == "/api/app/store/file":
+            key = str((parse_qs(urlsplit(self.path).query).get("key") or [""])[0]).strip()
+            row = _STORE_DOWNLOAD_KEYS.pop(key, None)
+            if not row or row[2] < time.time() or _STORE_ORDER is None:
+                self._json_response({"ok": False, "error": "download_expired"}, 404)
+                return
+            order = _STORE_ORDER(row[0], row[1])
+            bot_token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+            file_id = str((order or {}).get("item", {}).get("file_id", "")).strip()
+            if not order or order.get("status") != "delivered" or not bot_token or not file_id:
+                self._json_response({"ok": False, "error": "download_unavailable"}, 404)
+                return
+            try:
+                api = "https://api.telegram.org/bot" + bot_token + "/getFile?file_id=" + quote(file_id, safe="")
+                with urllib.request.urlopen(api, timeout=20) as response:
+                    file_path = str((json.loads(response.read()).get("result") or {}).get("file_path", ""))
+                if not file_path or ".." in file_path:
+                    raise ValueError("invalid_file_path")
+                with urllib.request.urlopen("https://api.telegram.org/file/bot" + bot_token + "/" + file_path, timeout=120) as response:
+                    data = response.read()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Disposition", "attachment; filename=archivo")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+            except Exception:
+                self._json_response({"ok": False, "error": "download_unavailable"}, 503)
+            return
         if path == "/api/app/profile/photo":
             authorization = self.headers.get("Authorization", "")
             token = authorization[7:].strip() if authorization.lower().startswith("bearer ") else ""
@@ -1839,9 +1902,10 @@ def start_store_server(
     store_cash_order: Callable[[int, str, str, str | None], dict | None] | None = None,
     store_redeem: Callable[[int, str, str, str | None], tuple[bool, str, dict | None, int]] | None = None,
     store_orders: Callable[[int], list[dict]] | None = None,
+    store_order: Callable[[int, str], dict | None] | None = None,
 ) -> Thread:
     global _PROFILE_CHECKER, _PROFILE_PHOTO_CHECKER, _STORE_CATALOG, _STORE_BALANCE
-    global _STORE_CASH_ORDER, _STORE_REDEEM, _STORE_ORDERS
+    global _STORE_CASH_ORDER, _STORE_REDEEM, _STORE_ORDERS, _STORE_ORDER
     _PROFILE_CHECKER = profile_checker
     _PROFILE_PHOTO_CHECKER = profile_photo_checker
     _STORE_CATALOG = store_catalog
@@ -1849,6 +1913,7 @@ def start_store_server(
     _STORE_CASH_ORDER = store_cash_order
     _STORE_REDEEM = store_redeem
     _STORE_ORDERS = store_orders
+    _STORE_ORDER = store_order
     port = int(os.getenv("PORT", "8080"))
     server = ThreadingHTTPServer(("0.0.0.0", port), StoreHandler)
     thread = Thread(target=server.serve_forever, name="todus-store-http", daemon=True)

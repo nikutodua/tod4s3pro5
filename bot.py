@@ -930,6 +930,13 @@ def store_orders_for_user(user_id: int) -> list[dict]:
                 and int(order.get("user_id", 0) or 0) == int(user_id)][:50]
 
 
+def store_order_for_user(user_id: int, order_id: str) -> dict | None:
+    order = store_order(order_id)
+    if not order or int(order.get("user_id", 0) or 0) != int(user_id):
+        return None
+    return order
+
+
 def store_order(order_id: str) -> dict | None:
     with _STORE_LOCK:
         orders = _store_read().get("orders", [])
@@ -10352,6 +10359,7 @@ def main() -> None:
             store_cash_order=store_create_cash_order,
             store_redeem=store_redeem_with_balance,
             store_orders=store_orders_for_user,
+            store_order=store_order_for_user,
         )
     except Exception:
         log.exception("No se pudo iniciar la tienda web de Railway")

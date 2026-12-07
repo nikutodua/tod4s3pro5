@@ -2500,6 +2500,10 @@ public final class MainActivity extends ComponentActivity {
         page.addView(history, margin(0, 0, 0, 12));
         showPage(page, animated);
         final String current = token;
+        history.setOnClickListener(v -> {
+            Object id = v.getTag();
+            if (id != null) openStoreDownload(String.valueOf(id), current);
+        });
         new Thread(() -> {
             try {
                 JSONObject result = request("GET", "/api/app/store/catalog", "", current);
@@ -2509,13 +2513,22 @@ public final class MainActivity extends ComponentActivity {
                 runOnUiThread(() -> {
                     balanceText.setText("Saldo de referidos: " + balance);
                     StringBuilder historyText = new StringBuilder("Historial de compras:\n");
+                    String deliveredId = "";
                     if (orders == null || orders.length() == 0) historyText.append("Sin compras todavía.");
                     else for (int j = 0; j < orders.length(); j++) {
                         JSONObject order = orders.optJSONObject(j);
-                        if (order != null) historyText.append("• ").append(order.optString("item_id", "producto"))
-                                .append(" — ").append(order.optString("status", "pendiente")).append("\n");
+                        if (order != null) {
+                            historyText.append("• ").append(order.optString("item_id", "producto"))
+                                    .append(" — ").append(order.optString("status", "pendiente"));
+                            if ("delivered".equals(order.optString("status", ""))) {
+                                deliveredId = order.optString("id", "");
+                                historyText.append(" · toca para abrir");
+                            }
+                            historyText.append("\n");
+                        }
                     }
                     history.setText(historyText.toString().trim());
+                    history.setTag(deliveredId.isEmpty() ? null : deliveredId);
                     products.removeAllViews();
                     if (catalog == null || catalog.length() == 0) {
                         products.addView(text("Todavía no hay productos publicados.", 15, false), margin(0, 8, 0, 0));
@@ -2577,6 +2590,21 @@ public final class MainActivity extends ComponentActivity {
                         .setNegativeButton("Cerrar", null).show());
             } catch (Exception e) { runOnUiThread(() -> Toast.makeText(this, "No se pudo crear el pedido: " + e.getMessage(), Toast.LENGTH_LONG).show()); }
         }, "store-order").start();
+    }
+
+    private void openStoreDownload(String orderId, String session) {
+        new Thread(() -> {
+            try {
+                JSONObject result = request("GET", "/api/app/store/download?order_id=" + Uri.encode(orderId), "", session);
+                String url = result.optString("download_url", "");
+                runOnUiThread(() -> {
+                    if (!url.isEmpty()) startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+                    else Toast.makeText(this, "El archivo no está disponible todavía.", Toast.LENGTH_LONG).show();
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> Toast.makeText(this, "La entrega aún no está disponible.", Toast.LENGTH_LONG).show());
+            }
+        }, "store-download").start();
     }
 
     private void showDashboard(String filter, boolean animated) {
