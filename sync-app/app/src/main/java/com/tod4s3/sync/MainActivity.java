@@ -111,7 +111,7 @@ import javax.crypto.spec.GCMParameterSpec;
 
 public final class MainActivity extends ComponentActivity {
     private static final String API_BASE = "https://tod4s3pro5-production.up.railway.app";
-    private static final String UPDATE_MANIFEST_URL = "https://tod4s3pro5-production.up.railway.app/android-update.json";
+    private static final String UPDATE_MANIFEST_URL = "https://raw.githubusercontent.com/nikutodua/tod4s3pro5/main/web/android-update.json";
     private static final String PAYMENT_CONFIRMATION_NUMBER = "58449084";
     private static final String PAYMENT_CARD_NUMBER = "9227069995422782";
     private static final String LOG_TAG = "Tod4S3Sync";
