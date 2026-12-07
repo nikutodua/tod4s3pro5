@@ -267,6 +267,7 @@ public final class MainActivity extends ComponentActivity {
     private boolean relinkingBotAccount;
     private boolean profileRefreshInFlight;
     private boolean profileRefreshPending;
+    private int storeBalance;
     private volatile boolean appBanned;
     private boolean bannedScreenVisible;
     private volatile boolean unbannedScreenVisible;
@@ -2495,15 +2496,26 @@ public final class MainActivity extends ComponentActivity {
         LinearLayout products = new LinearLayout(this);
         products.setOrientation(LinearLayout.VERTICAL);
         page.addView(products, margin(0, 4, 0, 16));
+        TextView history = text("Historial: cargando…", 14, false);
+        page.addView(history, margin(0, 0, 0, 12));
         showPage(page, animated);
         final String current = token;
         new Thread(() -> {
             try {
                 JSONObject result = request("GET", "/api/app/store/catalog", "", current);
                 JSONArray catalog = result.optJSONArray("catalog");
+                JSONArray orders = result.optJSONArray("orders");
                 int balance = result.optInt("balance", 0);
                 runOnUiThread(() -> {
                     balanceText.setText("Saldo de referidos: " + balance);
+                    StringBuilder historyText = new StringBuilder("Historial de compras:\n");
+                    if (orders == null || orders.length() == 0) historyText.append("Sin compras todavía.");
+                    else for (int j = 0; j < orders.length(); j++) {
+                        JSONObject order = orders.optJSONObject(j);
+                        if (order != null) historyText.append("• ").append(order.optString("item_id", "producto"))
+                                .append(" — ").append(order.optString("status", "pendiente")).append("\n");
+                    }
+                    history.setText(historyText.toString().trim());
                     products.removeAllViews();
                     if (catalog == null || catalog.length() == 0) {
                         products.addView(text("Todavía no hay productos publicados.", 15, false), margin(0, 8, 0, 0));
@@ -7754,6 +7766,7 @@ public final class MainActivity extends ComponentActivity {
                 String newPlan = profile.optString("plan", "free");
                 String newExpiry = profile.optString("expires", "");
                 int newDaysRemaining = profile.optInt("days_remaining", -1);
+                int newStoreBalance = Math.max(0, profile.optInt("store_balance", 0));
                 JSONObject quota = profile.optJSONObject("quota");
                 long newQuotaLimit = quota == null ? 0 : Math.max(0, quota.optLong("limit_bytes", 0));
                 long newQuotaUsed = quota == null ? 0 : Math.max(0, quota.optLong("used_bytes", 0));
@@ -7781,6 +7794,7 @@ public final class MainActivity extends ComponentActivity {
                     activePlan = newPlan;
                     premiumExpiresAt = newExpiry;
                     planDaysRemaining = newDaysRemaining;
+                    storeBalance = newStoreBalance;
                     freeQuotaLimitBytes = newQuotaLimit;
                     freeQuotaUsedBytes = newQuotaUsed;
                     freeQuotaRemainingBytes = newQuotaRemaining;
@@ -7855,9 +7869,10 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private String accountPlanShortLabel() {
-        if (premiumActive) return premiumVerified ? "Premium activo y verificado" : "Premium pendiente de verificar";
+        String balance = " · Saldo " + storeBalance;
+        if (premiumActive) return (premiumVerified ? "Premium activo y verificado" : "Premium pendiente de verificar") + balance;
         if (token == null || token.isEmpty()) return "Cuenta sin vincular";
-        return "Plan Gratis";
+        return "Plan Gratis" + balance;
     }
 
     private void updateQuotaUsageCard() {

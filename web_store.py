@@ -1229,6 +1229,11 @@ class StoreHandler(SimpleHTTPRequestHandler):
                 "days_remaining": remaining,
                 "premium_verified": premium_verified,
             }
+            if _STORE_BALANCE is not None:
+                try:
+                    payload["store_balance"] = max(0, int(_STORE_BALANCE(user_id)))
+                except Exception:
+                    payload["store_balance"] = 0
             quota = profile.get("quota")
             if isinstance(quota, dict):
                 limit = quota.get("limit_bytes")

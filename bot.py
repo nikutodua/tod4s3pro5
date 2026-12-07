@@ -897,12 +897,16 @@ def store_create_cash_order(user_id: int, item_id: str, name: str, username: str
     item = store_get_item(item_id)
     if not item or int(item.get("price_cup", 0) or 0) <= 0 or user_id <= 0:
         return None
+    gross = int(item["price_cup"])
+    commission = max(0, round(gross * 0.05)) if item.get("kind") == "file" else 0
     order = {
         "id": uuid.uuid4().hex[:12], "user_id": int(user_id),
         "buyer_name": str(name or "Usuario")[:80],
         "username": str(username or "").lstrip("@")[:64],
         "item_id": str(item_id), "item": item, "method": "",
-        "amount_cup": int(item["price_cup"]), "amount_referral": 0,
+        "amount_cup": gross, "amount_referral": 0,
+        "commission_rate": 0.05 if item.get("kind") == "file" else 0,
+        "commission_cup": commission, "net_cup": gross - commission,
         "status": "awaiting_method", "created_at": datetime.now(timezone.utc).isoformat(),
     }
     with _STORE_LOCK:
@@ -917,6 +921,13 @@ def store_create_cash_order(user_id: int, item_id: str, name: str, username: str
         except OSError:
             return None
     return order
+
+
+def store_orders_for_user(user_id: int) -> list[dict]:
+    with _STORE_LOCK:
+        orders = _store_read().get("orders", [])
+        return [dict(order) for order in orders if isinstance(order, dict)
+                and int(order.get("user_id", 0) or 0) == int(user_id)][:50]
 
 
 def store_order(order_id: str) -> dict | None:
@@ -10340,6 +10351,7 @@ def main() -> None:
             store_balance=get_user_balance,
             store_cash_order=store_create_cash_order,
             store_redeem=store_redeem_with_balance,
+            store_orders=store_orders_for_user,
         )
     except Exception:
         log.exception("No se pudo iniciar la tienda web de Railway")
