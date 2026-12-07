@@ -1838,6 +1838,7 @@ public final class MainActivity extends ComponentActivity {
         page.addView(text("Planes Premium", 19, true), margin(0, 2, 0, 3));
         page.addView(bodyText("Descargas ilimitadas mientras el plan esté activo."), margin(0, 0, 0, 9));
         page.addView(bodyText("Premium también incluye cola prioritaria, reintentos automáticos y hasta 3 descargas en paralelo."), margin(0, 0, 0, 9));
+        page.addView(planOffer("Premium 5 días", "100 CUP", "Descargas sin límite · también puedes usar saldo de referidos.", "Premium 5 días · 100 CUP"), margin(0, 0, 0, 8));
         page.addView(planOffer("Premium 15 días", "250 CUP", "Descargas sin límite · 3 en paralelo.", "Premium 15 días · 250 CUP"), margin(0, 0, 0, 8));
         page.addView(planOffer("Premium 20 días", "300 CUP", "Descargas sin límite · cola prioritaria.", "Premium 20 días · 300 CUP"), margin(0, 0, 0, 8));
         page.addView(planOffer("Premium 30 días", "500 CUP", "Descargas sin límite · reintentos automáticos.", "Premium 30 días · 500 CUP"), margin(0, 0, 0, 8));

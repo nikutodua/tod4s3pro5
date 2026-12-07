@@ -787,11 +787,13 @@ def purchase_data_package(user_id: int, package_key: str) -> tuple[bool, str, in
 
 _STORE_LOCK = threading.RLock()
 STORE_PREMIUM_OFFERS = {
+    5: {"id": "premium-5", "title": "Premium · 5 días", "price_cup": 100},
     15: {"id": "premium-15", "title": "Premium · 15 días", "price_cup": 250},
     20: {"id": "premium-20", "title": "Premium · 20 días", "price_cup": 300},
     30: {"id": "premium-30", "title": "Premium · 30 días", "price_cup": 500},
 }
 STORE_OPEN_STATUSES = {"awaiting_method", "awaiting_receipt", "receipt_received", "delivery_failed"}
+STORE_PREMIUM_REFERRAL_DEFAULTS = {5: 100}
 
 
 def _store_read() -> dict:
@@ -818,7 +820,9 @@ def store_catalog() -> list[dict]:
         for days, offer in STORE_PREMIUM_OFFERS.items():
             item = dict(offer)
             item.update({"kind": "premium", "days": days,
-                         "referral_price": max(0, int(referral_prices.get(str(days), 0) or 0))})
+                         "referral_price": max(0, int(referral_prices.get(
+                             str(days), STORE_PREMIUM_REFERRAL_DEFAULTS.get(days, 0)
+                         ) or 0))})
             catalog.append(item)
         products = data.get("products", [])
         if isinstance(products, list):
@@ -3274,6 +3278,7 @@ def plans_text(user_id: int, bot_username: str | None = None) -> str:
             "Premium en la aplicación:",
             "Descargas sin límite",
             "Acceso a AiTod4S3",
+            "5 días · 100 CUP o 100$ de saldo",
             "15 días · 250 CUP",
             "20 días · 300 CUP",
             "30 días · 500 CUP",
@@ -3888,6 +3893,7 @@ def admin_section_keyboard(section: str) -> InlineKeyboardMarkup:
 
 def admin_premium_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
+        [btn("👑 5 días · 100 cup", callback_data="admin:premium_offer:5")],
         [btn("👑 15 días · 250 cup", callback_data="admin:premium_offer:15")],
         [btn("👑 20 días · 300 cup", callback_data="admin:premium_offer:20")],
         [btn("👑 30 días · 500 cup", callback_data="admin:premium_offer:30")],
@@ -3933,6 +3939,7 @@ def admin_tutorial_text() -> str:
         "2️⃣ Selecciona el plan comprado",
         "   y el tiempo correspondiente.",
         "   Premium sin límite:",
+        "   5 días / 100 CUP o 100$ de saldo",
         "   15 días / 250 CUP",
         "   20 días / 300 CUP",
         "   30 días / 500 CUP",
