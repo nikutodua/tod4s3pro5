@@ -7811,7 +7811,7 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
 
         if query.data.startswith("admin:premium_offer:"):
             days = int(query.data.split(":")[-1])
-            prices = {15: "250 CUP", 20: "300 CUP", 30: "500 CUP"}
+            prices = {5: "100 CUP", 15: "250 CUP", 20: "300 CUP", 30: "500 CUP"}
             if days not in prices:
                 return
             context.user_data["admin_state"] = {"step": "awaiting_user_id", "plan": "premium", "days": days}
