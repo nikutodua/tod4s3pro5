@@ -2783,6 +2783,8 @@ public final class MainActivity extends ComponentActivity {
         tabs.setOrientation(LinearLayout.HORIZONTAL);
         tabs.setPadding(dp(4), dp(4), dp(4), dp(4));
         tabs.setBackground(roundRect(Color.argb(18, 255, 255, 255), 16, Color.argb(35, 255, 255, 255)));
+        addTextTab(tabs, "Entregas", "all".equals(dashboardFilter) || "active".equals(dashboardFilter),
+                () -> showDashboard("all", true), 1f);
         addTextTab(tabs, "Descargas", "completed".equals(dashboardFilter),
                 () -> showDashboard("completed", true), 1f);
         addTextTab(tabs, "Tienda", false,

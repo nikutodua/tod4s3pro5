@@ -1,7 +1,7 @@
 {
-  "version_code": 161,
-  "version_name": "1.7.5",
+  "version_code": 162,
+  "version_name": "1.7.6",
   "manifest_url": "https://raw.githubusercontent.com/nikutodua/tod4s3pro5/main/web/android-update.json",
-  "apk_url": "https://raw.githubusercontent.com/nikutodua/tod4s3pro5/main/Tod4S3-Sync-v1.7.5-signed.apk",
-  "sha256": "6a07faec487f8fb32cb9b27857e4f6bc1872b5768420aac9311edc32975ba0cf"
+  "apk_url": "https://raw.githubusercontent.com/nikutodua/tod4s3pro5/main/Tod4S3-Sync-v1.7.6-signed.apk",
+  "sha256": "1e76748ed13a681b55d94875355ae83339a16c0d3acb0196a65ba554d5e223a6"
 }
