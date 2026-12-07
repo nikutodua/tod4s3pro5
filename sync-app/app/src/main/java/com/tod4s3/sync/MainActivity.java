@@ -2766,6 +2766,10 @@ public final class MainActivity extends ComponentActivity {
         status.setGravity(Gravity.CENTER);
         status.setTextColor(premiumActive ? Color.rgb(53, 220, 143) : secondaryTextColor());
         identity.addView(status, margin(0, 2, 0, 0));
+        TextView rewards = text("Puntos: " + storeBalance + "   ·   Referidos: " + referralCount, 11, true);
+        rewards.setGravity(Gravity.CENTER);
+        rewards.setTextColor(Color.rgb(255, 211, 107));
+        identity.addView(rewards, margin(0, 3, 0, 0));
         LinearLayout.LayoutParams identityLayout = new LinearLayout.LayoutParams(0, -2, 1f);
         identityLayout.setMargins(dp(11), 0, dp(5), 0);
         header.addView(identity, identityLayout);
@@ -2779,10 +2783,10 @@ public final class MainActivity extends ComponentActivity {
         tabs.setOrientation(LinearLayout.HORIZONTAL);
         tabs.setPadding(dp(4), dp(4), dp(4), dp(4));
         tabs.setBackground(roundRect(Color.argb(18, 255, 255, 255), 16, Color.argb(35, 255, 255, 255)));
-        addTextTab(tabs, "Entregas", "all".equals(dashboardFilter) || "active".equals(dashboardFilter),
-                () -> showDashboard("all", true), 1f);
         addTextTab(tabs, "Descargas", "completed".equals(dashboardFilter),
                 () -> showDashboard("completed", true), 1f);
+        addTextTab(tabs, "Tienda", false,
+                () -> showStoreStep(true), 1f);
         return tabs;
     }
 
@@ -4200,6 +4204,9 @@ public final class MainActivity extends ComponentActivity {
         chip.setPadding(dp(9), dp(3), dp(9), dp(3));
         chip.setBackground(roundRect(Color.argb(30, 53, 220, 143), 14, Color.rgb(42, 131, 91)));
         accountText.addView(chip, margin(0, 4, 0, 0));
+        TextView accountRewards = text("Puntos: " + storeBalance + "   ·   Referidos: " + referralCount, 11, true);
+        accountRewards.setTextColor(Color.rgb(255, 211, 107));
+        accountText.addView(accountRewards, margin(0, 4, 0, 0));
         LinearLayout.LayoutParams accountTextLayout = new LinearLayout.LayoutParams(0, -2, 1f);
         accountTextLayout.setMargins(dp(12), 0, 0, 0);
         account.addView(accountText, accountTextLayout);
@@ -4210,7 +4217,7 @@ public final class MainActivity extends ComponentActivity {
         refresh.setContentDescription("Actualizar perfil");
         refresh.setOnClickListener(v -> refreshAccountProfile());
         account.addView(refresh, new LinearLayout.LayoutParams(dp(44), dp(44)));
-        panel.addView(account, new LinearLayout.LayoutParams(-1, dp(70)));
+        panel.addView(account, new LinearLayout.LayoutParams(-1, dp(88)));
 
         LinearLayout rows = new LinearLayout(this);
         rows.setOrientation(LinearLayout.VERTICAL);
