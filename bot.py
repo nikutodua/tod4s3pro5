@@ -6658,8 +6658,7 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 "Escribe ahora tu número cubano",
                 "asociado a ToDus.",
                 "",
-                "Ejemplo: 5358449084",
-                "También puedes escribirlo como 58449084.",
+                "Ejemplo: +53XXXXXXXX",
             ]),
             reply_markup=todus_registration_keyboard(),
         )
@@ -8536,7 +8535,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         if not re.fullmatch(r"53\d{8}", normalized_phone):
             await message.reply_text(card("❌ número inválido", [
                 "Envía un número cubano válido.",
-                "Ejemplo: 5358449084",
+                "Ejemplo: +53XXXXXXXX",
             ]), reply_markup=todus_registration_keyboard())
             return
         try:
