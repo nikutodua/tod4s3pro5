@@ -3318,6 +3318,7 @@ def plans_keyboard(user_id: int, bot_username: str | None = None) -> InlineKeybo
     rows = [
         [btn("📤 compartir el bot", url=share_url),
          btn("📋 copiar mi enlace", copy_text=CopyTextButton(text=link))],
+        [btn("👑 Premium 5 días · 100 CUP", callback_data="store:open")],
         *payment_details_keyboard(),
     ]
     if not is_owner(user_id):
@@ -3360,8 +3361,16 @@ def data_package_confirmation_keyboard(package_key: str) -> InlineKeyboardMarkup
 
 
 def store_text(page: int = 0) -> str:
-    """Mantiene un encabezado limpio; productos y precios están en los botones."""
-    return card("🛍️ tienda", [])
+    """Encabezado visible de la tienda, incluidos los planes Premium publicados."""
+    return card("🛍️ tienda", [
+        "Productos publicados desde el bot.",
+        "Premium disponible:",
+        "• 5 días · 100 CUP o 100$ de saldo",
+        "• 15 días · 250 CUP",
+        "• 20 días · 300 CUP",
+        "• 30 días · 500 CUP",
+        "Selecciona un producto para comprar o canjear.",
+    ])
 
 
 def store_keyboard(user_id: int, page: int = 0) -> InlineKeyboardMarkup:
